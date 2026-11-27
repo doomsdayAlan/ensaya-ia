@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -14,10 +14,10 @@ import {
   LogIn,
   Database,
   ChevronDown,
+  Monitor,
 } from "lucide-react";
-import { Label } from "@/components/ui/label";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
+import { Switch } from "@/components/ui/switch";
 import {
   applyPrivacyToMyScripts,
   getPerfilUsuario,
@@ -28,7 +28,7 @@ import { isAuthRequired, setAuthRequired } from "@/lib/app-config";
 import { getStoredUserCount } from "@/lib/local-auth";
 import { listBrowserVoiceNames } from "@/lib/rehearsal-ai";
 import { VoiceSelect } from "@/components/VoiceSelect";
-import { THEME_OPTIONS, useThemePreference, type ThemePreference } from "@/lib/theme";
+import { useThemePreference } from "@/lib/theme";
 
 export const Route = createFileRoute("/configuracion")({
   component: Configuracion,
@@ -44,12 +44,6 @@ const PRIVACY = [
   ["equipo", "Equipo"],
   ["publico", "Público"],
 ] as const;
-const THEME_CHOICES: Record<ThemePreference, string> = {
-  light: "Claro",
-  dark: "Oscuro",
-  system: "Según el sistema",
-};
-
 function Configuracion() {
   const queryClient = useQueryClient();
   const { data, isError, isLoading } = useQuery({
@@ -68,7 +62,7 @@ function Configuracion() {
   const [privacy, setPrivacy] = useState("privado");
   const [requireLogin, setRequireLogin] = useState(true);
   const [storedUsers, setStoredUsers] = useState(0);
-  const { preference: themePreference, setTheme } = useThemePreference();
+  const { preference: themePreference, resolved, setTheme } = useThemePreference();
 
   useEffect(() => {
     setRequireLogin(isAuthRequired());
@@ -184,32 +178,14 @@ function Configuracion() {
         </div>
       )}
 
-      <section className="bg-card border border-border/60 rounded-xl p-5 mb-5">
-        <h2 className="font-medium mb-4">Apariencia</h2>
-        <RadioGroup
-          value={themePreference}
-          onValueChange={(value) => {
-            if (value === "light" || value === "dark" || value === "system") setTheme(value);
-          }}
-          className="grid gap-2 sm:grid-cols-3"
-        >
-          {THEME_OPTIONS.map((value) => {
-            const selected = themePreference === value;
-            return (
-              <Label
-                key={value}
-                className={`flex cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm font-normal ${
-                  selected
-                    ? "border-primary bg-primary/10 text-primary"
-                    : "border-border bg-surface text-foreground hover:border-primary/40"
-                }`}
-              >
-                <RadioGroupItem value={value} />
-                {THEME_CHOICES[value]}
-              </Label>
-            );
-          })}
-        </RadioGroup>
+      <section className="mb-5">
+        <SettingCard
+          icon={Monitor}
+          title="Según el sistema"
+          desc="Usa claro u oscuro según la configuración del dispositivo. Si lo apagas, el botón de la barra superior fija el tema."
+          enabled={themePreference === "system"}
+          onToggle={(enabled) => setTheme(enabled ? "system" : resolved)}
+        />
       </section>
 
       {profile && (
@@ -442,27 +418,33 @@ function SettingCard({
   enabled: boolean;
   onToggle: (value: boolean) => void;
 }) {
+  const titleId = useId();
+  const descId = useId();
+
   return (
-    <button
-      onClick={() => onToggle(!enabled)}
-      className="bg-card border border-border/60 rounded-xl p-5 text-left hover:border-primary/40 transition"
+    <div
+      className={`rounded-xl border bg-card p-5 ${enabled ? "border-primary" : "border-border/60"}`}
     >
       <div className="flex items-start gap-3">
         <div className="w-11 h-11 rounded-full border border-primary/30 bg-primary/5 grid place-items-center text-primary">
           <Icon className="w-5 h-5" />
         </div>
-        <div className="flex-1">
-          <h3 className="font-medium mb-1">{title}</h3>
-          <p className="text-sm text-muted-foreground">{desc}</p>
+        <div className="flex-1 min-w-0">
+          <h3 id={titleId} className="font-medium mb-1">
+            {title}
+          </h3>
+          <p id={descId} className="text-sm text-muted-foreground">
+            {desc}
+          </p>
         </div>
-        <span
-          className={`relative h-6 w-10 shrink-0 rounded-full transition-colors ${enabled ? "bg-primary" : "bg-input"}`}
-        >
-          <span
-            className={`absolute top-0.5 left-0.5 h-5 w-5 rounded-full shadow-sm transition-transform ${enabled ? "translate-x-4 bg-primary-foreground" : "translate-x-0 bg-foreground"}`}
-          />
-        </span>
+        <Switch
+          checked={enabled}
+          onCheckedChange={onToggle}
+          aria-labelledby={titleId}
+          aria-describedby={descId}
+          className="mt-0.5"
+        />
       </div>
-    </button>
+    </div>
   );
 }
