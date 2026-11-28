@@ -618,8 +618,8 @@ function Ensayo() {
           userLinesCompleted,
           userLinesTotal: userLinesTotal || Math.max(1, userLinesCompleted),
         });
-    const { memorization, clarity, expression } = scored;
-    let { rhythm, projection, score } = scored;
+    const { memorization } = scored;
+    let { clarity, expression, rhythm, projection, score } = scored;
     const sessionTakes = listSessionTakeAnalyses(
       activeConfig?.supabaseSessionId ?? activeConfig?.startedAt ?? null,
     );
@@ -627,6 +627,7 @@ function Ensayo() {
     for (const note of lineNotesRef.current) {
       if (note.spoken) spokenByLineId[note.lineId] = note.spoken;
     }
+    const plannedUserLines = userLinesTotal || Math.max(1, userLinesCompleted);
     const rhythmV2 = isLectura
       ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
       : scoreRhythmLocal({ takes: sessionTakes, spokenByLineId });
@@ -636,11 +637,36 @@ function Ensayo() {
           takes: sessionTakes,
           reference: loadProjectionReference(),
         });
-    // Memorización (y claridad/expresión v1) no se tocan; Ritmo/Proyección usan v2 si hay valor.
+    // Memorización no se toca; Ritmo/Proyección usan v2 si hay valor.
     if (typeof rhythmV2.value === "number") rhythm = rhythmV2.value;
     if (typeof projectionV2.value === "number") projection = projectionV2.value;
+    const memorizationV2 = isLectura
+      ? {
+          value: null as number | null,
+          status: "no_aplica",
+          motivo: "modo lectura",
+        }
+      : scoresRef.current.length === 0 && skipped === 0
+        ? {
+            value: null as number | null,
+            status: "sin_transcripcion",
+            motivo: "sin transcripción usable",
+          }
+        : {
+            value: memorization,
+            status: "ok",
+            motivo: null as string | null,
+          };
+    let metricsV2: NonNullable<
+      import("@/lib/rehearsal-runtime").LocalRehearsalReport["metricsV2"]
+    > = {
+      rhythm: { ...rhythmV2, planned: plannedUserLines },
+      projection: { ...projectionV2, planned: plannedUserLines },
+      memorization: memorizationV2,
+      coveragePartial: false,
+      rubricVersion: null,
+    };
     score = Math.round((memorization + clarity + expression + rhythm + projection) / 5);
-    const metricsV2 = { rhythm: rhythmV2, projection: projectionV2 };
     const endedAt = new Date().toISOString();
     const fallbackFeedback = isLectura
       ? "Modo lectura: se reprodujeron las líneas sin evaluar memorización."
@@ -745,6 +771,39 @@ function Ensayo() {
           interpretation = result.advice ?? null;
           if (interpretation && collected.notice && !interpretation.notice) {
             interpretation = { ...interpretation, notice: collected.notice };
+          }
+          const rubric = result.rubricScores;
+          if (rubric) {
+            if (typeof rubric.clarity.value === "number") clarity = rubric.clarity.value;
+            if (typeof rubric.expression.value === "number") expression = rubric.expression.value;
+            metricsV2 = {
+              ...metricsV2,
+              clarity: {
+                value: rubric.clarity.value,
+                status: rubric.clarity.status,
+                motivo: rubric.clarity.motivo,
+                evaluated: rubric.clarity.evaluated,
+                attempted: rubric.clarity.attempted,
+                planned: plannedUserLines,
+                source: "gemini_rubrica",
+              },
+              expression: {
+                value: rubric.expression.value,
+                status: rubric.expression.status,
+                motivo: rubric.expression.motivo,
+                evaluated: rubric.expression.evaluated,
+                attempted: rubric.expression.attempted,
+                planned: plannedUserLines,
+                source: "gemini_rubrica",
+              },
+              rubricVersion: rubric.rubricVersion,
+              coveragePartial:
+                rubric.clarity.status === "muestra_parcial" ||
+                rubric.expression.status === "muestra_parcial" ||
+                rhythmV2.status === "muestra_parcial" ||
+                projectionV2.status === "muestra_parcial",
+            };
+            score = Math.round((memorization + clarity + expression + rhythm + projection) / 5);
           }
         } else {
           const reason =

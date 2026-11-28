@@ -16,6 +16,27 @@ function parseTakes(data: unknown): InterpretationTakeInput[] {
     if (!audioBase64) continue;
     const duration =
       typeof take.durationSec === "number" ? take.durationSec : Number(take.durationSec);
+    const segmentos = Array.isArray(take.segmentos)
+      ? take.segmentos
+          .filter((s): s is Record<string, unknown> => Boolean(s) && typeof s === "object")
+          .slice(0, 40)
+          .map((s) => ({
+            id: text(s.id, 40),
+            inicioMs: Number(s.inicioMs) || 0,
+            finMs: Number(s.finMs) || 0,
+            uncertain: Boolean(s.uncertain),
+          }))
+          .filter((s) => s.id)
+      : undefined;
+    const incidencias = Array.isArray(take.incidenciasCaptura)
+      ? take.incidenciasCaptura
+          .filter((v): v is string => typeof v === "string")
+          .map((v) => v.trim().slice(0, 40))
+          .filter(Boolean)
+          .slice(0, 12)
+      : undefined;
+    const duracionMsRaw =
+      typeof take.duracionMs === "number" ? take.duracionMs : Number(take.duracionMs);
     takes.push({
       lineId: text(take.lineId, 80),
       text: text(take.text, 800),
@@ -26,6 +47,11 @@ function parseTakes(data: unknown): InterpretationTakeInput[] {
       durationSec: Number.isFinite(duration) ? duration : 0,
       mimeType: text(take.mimeType, 80) || "audio/webm",
       audioBase64,
+      takeId: text(take.takeId, 80) || undefined,
+      direccion: text(take.direccion, 240) || undefined,
+      duracionMs: Number.isFinite(duracionMsRaw) ? duracionMsRaw : undefined,
+      segmentos,
+      incidenciasCaptura: incidencias,
     });
   }
   return takes;

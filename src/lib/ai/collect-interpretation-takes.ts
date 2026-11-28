@@ -61,6 +61,8 @@ export async function collectInterpretationTakes(input: {
   const selection = selectTakesForAnalysis(candidates);
   const takes: InterpretationTakeInput[] = [];
   for (const take of selection.kept) {
+    const row = byLine.get(take.lineId);
+    const analysis = row?.analysis ?? null;
     takes.push({
       lineId: take.lineId,
       text: take.text,
@@ -71,6 +73,11 @@ export async function collectInterpretationTakes(input: {
       durationSec: take.durationSec,
       mimeType: take.mimeType,
       audioBase64: await blobToBase64(take.blob),
+      takeId: row?.takeId ?? analysis?.takeId ?? undefined,
+      direccion: take.cue || take.baseEmotion || undefined,
+      duracionMs: analysis?.durationMs ?? Math.round(take.durationSec * 1000),
+      segmentos: analysis?.segmentos,
+      incidenciasCaptura: analysis?.incidencias,
     });
   }
   return { takes, notice: selection.notice, dropReason: selection.dropReason };

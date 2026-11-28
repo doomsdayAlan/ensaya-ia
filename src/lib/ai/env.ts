@@ -32,6 +32,12 @@ export function interpretationTimeoutMs() {
   return Number.isFinite(raw) && raw >= 5000 ? Math.min(raw, 90_000) : 30_000;
 }
 
+/** consejos = prompt actual (default). rubrica = Claridad/Expresión con rúbrica 2.0.0. */
+export function interpretationMode(): "consejos" | "rubrica" {
+  const raw = readEnv("INTERPRETATION_MODE").toLowerCase();
+  return raw === "rubrica" ? "rubrica" : "consejos";
+}
+
 export function groqApiKey() {
   return readEnv("GROQ_API_KEY");
 }

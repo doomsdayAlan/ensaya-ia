@@ -89,20 +89,51 @@ export type LocalRehearsalReport = {
   feedbackSource?: string;
   feedbackModel?: string | null;
   feedbackReason?: string | null;
-  /** Métricas locales v2 (Ritmo / Proyección); Memorización sigue viniendo de scoreRehearsal. */
+  /** Métricas v2 (Ritmo/Proyección locales; Claridad/Expresión vía rúbrica si INTERPRETATION_MODE=rubrica). */
   metricsV2?: {
     rhythm: {
       value: number | null;
       status: string;
       motivo: string | null;
       details: Array<Record<string, unknown>>;
+      evaluated?: number;
+      attempted?: number;
+      planned?: number;
     };
     projection: {
       value: number | null;
       status: string;
       motivo: string | null;
       details: Array<Record<string, unknown>>;
+      evaluated?: number;
+      attempted?: number;
+      planned?: number;
     };
+    clarity?: {
+      value: number | null;
+      status: string;
+      motivo: string | null;
+      evaluated: number;
+      attempted: number;
+      planned?: number;
+      source?: string;
+    } | null;
+    expression?: {
+      value: number | null;
+      status: string;
+      motivo: string | null;
+      evaluated: number;
+      attempted: number;
+      planned?: number;
+      source?: string;
+    } | null;
+    memorization?: {
+      value: number | null;
+      status: string;
+      motivo: string | null;
+    } | null;
+    coveragePartial?: boolean;
+    rubricVersion?: string | null;
   } | null;
   lineNotes?: RehearsalLineNote[];
   interpretation?: {
