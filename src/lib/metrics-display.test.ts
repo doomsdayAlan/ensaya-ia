@@ -4,6 +4,7 @@ import {
   LOCAL_AUDIO_DISCLAIMER,
   overallFromBars,
   resolveMemorizationMetric,
+  TEXT_FALLBACK_DISCLAIMER,
 } from "./metrics-display.ts";
 
 function expect(condition: unknown, label: string) {
@@ -103,6 +104,24 @@ expect(
 expect(
   consejos.find((b) => b.key === "expression")?.detail === LOCAL_AUDIO_DISCLAIMER,
   "aviso local en Expresión (consejos)",
+);
+
+const rubricaFallback = buildMetricBars({
+  mode: "individual",
+  memorization: 80,
+  clarity: 80,
+  expression: 70,
+  rhythm: 60,
+  projection: 50,
+  metricsV2: { interpretationMode: "rubrica" },
+});
+expect(
+  rubricaFallback.find((b) => b.key === "clarity")?.detail === TEXT_FALLBACK_DISCLAIMER,
+  "respaldo texto en Claridad (rúbrica sin Gemini)",
+);
+expect(
+  rubricaFallback.find((b) => b.key === "expression")?.detail === TEXT_FALLBACK_DISCLAIMER,
+  "respaldo texto en Expresión (rúbrica sin Gemini)",
 );
 
 expect(

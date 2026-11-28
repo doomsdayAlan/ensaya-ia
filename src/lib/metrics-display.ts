@@ -39,7 +39,10 @@ type MetricsV2Like = {
   interpretationMode?: "consejos" | "rubrica" | string | null;
 } | null;
 
+/** Aviso cuando el modo es consejos (valor local a propósito). */
 export const LOCAL_AUDIO_DISCLAIMER = "Esta barra no analiza el audio";
+/** Aviso cuando la rúbrica Gemini no respondió y se usa el respaldo por texto. */
+export const TEXT_FALLBACK_DISCLAIMER = "Calculada con el texto; Gemini no respondió";
 
 /** Resuelve el estado de Memorización v2 sin tocar scoreRehearsal. */
 export function resolveMemorizationMetric(input: {
@@ -176,7 +179,12 @@ export function buildMetricBars(input: {
     };
   })();
 
-  const localVoiceDetail = m?.interpretationMode === "rubrica" ? null : LOCAL_AUDIO_DISCLAIMER;
+  const localVoiceDetail =
+    m?.interpretationMode === "consejos"
+      ? LOCAL_AUDIO_DISCLAIMER
+      : m?.interpretationMode === "rubrica"
+        ? TEXT_FALLBACK_DISCLAIMER
+        : LOCAL_AUDIO_DISCLAIMER;
 
   const clarity: MetricBarView = (() => {
     if (m?.clarity) {

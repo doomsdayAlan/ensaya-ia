@@ -89,7 +89,7 @@ export type LocalRehearsalReport = {
   feedbackSource?: string;
   feedbackModel?: string | null;
   feedbackReason?: string | null;
-  /** Métricas v2 (Ritmo/Proyección locales; Claridad/Expresión vía rúbrica si INTERPRETATION_MODE=rubrica). */
+  /** Métricas v2 (Ritmo/Proyección locales; Claridad/Expresión vía rúbrica por defecto). */
   metricsV2?: {
     rhythm: {
       value: number | null;

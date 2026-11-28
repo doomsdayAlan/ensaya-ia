@@ -710,7 +710,7 @@ function Ensayo() {
           ? true
           : rhythmV2.status === "muestra_parcial" || projectionV2.status === "muestra_parcial",
       rubricVersion: null,
-      interpretationMode: "consejos",
+      interpretationMode: "rubrica",
     };
     if (memorizationV2.status === "sin_transcripcion") {
       metricsV2 = {
@@ -857,10 +857,14 @@ function Ensayo() {
             interpretation = { ...interpretation, notice: collected.notice };
           }
           const interpMode =
-            result.mode === "rubrica" || result.mode === "consejos" ? result.mode : "consejos";
+            result.mode === "consejos" || result.mode === "rubrica" ? result.mode : "rubrica";
           metricsV2 = { ...metricsV2, interpretationMode: interpMode };
           const rubric = result.rubricScores;
-          if (rubric) {
+          const rubricHasScore =
+            rubric &&
+            (typeof rubric.clarity.value === "number" ||
+              typeof rubric.expression.value === "number");
+          if (rubric && rubricHasScore) {
             if (typeof rubric.clarity.value === "number") clarity = rubric.clarity.value;
             if (typeof rubric.expression.value === "number") expression = rubric.expression.value;
             metricsV2 = {
@@ -891,28 +895,9 @@ function Ensayo() {
                 projectionV2.status === "muestra_parcial",
             };
             score = recomputeScore();
-          } else if (interpMode === "rubrica" && memorizationV2.status !== "sin_transcripcion") {
-            const motivo =
-              interpretation?.reason ?? result.advice?.reason ?? "sin evaluación de rúbrica";
-            metricsV2 = {
-              ...metricsV2,
-              clarity: {
-                value: null,
-                status: "sin_evaluar",
-                motivo,
-                evaluated: 0,
-                attempted: plannedUserLines,
-                source: "gemini_rubrica",
-              },
-              expression: {
-                value: null,
-                status: "sin_evaluar",
-                motivo,
-                evaluated: 0,
-                attempted: plannedUserLines,
-                source: "gemini_rubrica",
-              },
-            };
+          } else if (interpMode === "rubrica") {
+            // Gemini falló / 429 / sin niveles: respaldo por texto + aviso en UI.
+            metricsV2 = { ...metricsV2, interpretationMode: "rubrica" };
             score = recomputeScore();
           }
         } else {
@@ -926,8 +911,8 @@ function Ensayo() {
             reason: dropReason,
             lines: [],
           };
-          // Sin ida extra al servidor: modo desconocido → Claridad/Expresión locales + aviso.
-          metricsV2 = { ...metricsV2, interpretationMode: "consejos" };
+          // Sin ida extra: default rúbrica → Claridad/Expresión locales + aviso de respaldo.
+          metricsV2 = { ...metricsV2, interpretationMode: "rubrica" };
         }
       } catch (error) {
         const failReason = error instanceof Error ? error.message : "no hay conexión";
@@ -939,8 +924,8 @@ function Ensayo() {
           reason: failReason,
           lines: [],
         };
-        // Sin sondeo vacío: si no sabemos el modo, conservar valores locales de consejos.
-        metricsV2 = { ...metricsV2, interpretationMode: "consejos" };
+        // Respaldo por texto (modo rúbrica por defecto) sin sondeo vacío.
+        metricsV2 = { ...metricsV2, interpretationMode: "rubrica" };
       }
     } else if (
       !isLectura &&
