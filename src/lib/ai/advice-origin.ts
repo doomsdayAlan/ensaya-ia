@@ -22,6 +22,7 @@ export function classifyModelFailure(error: unknown) {
   if (/abort|tardaron demasiado|timeout|timed out/i.test(message)) return "se agotó el tiempo";
   if (/failed to fetch|network|econn|enotfound|socket/i.test(message)) return "no hay conexión";
   const status = Number(/(\d{3})/.exec(message)?.[1] ?? 0);
+  if (status === 429) return "límite de Gemini";
   if (status === 404 || status === 400 || status >= 500) return "el modelo no está disponible";
   if (/json|inválid|no devolvió texto/i.test(message)) return "respuesta inválida del modelo";
   return "respuesta inválida del modelo";

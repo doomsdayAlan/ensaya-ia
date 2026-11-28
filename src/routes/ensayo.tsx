@@ -651,18 +651,32 @@ function Ensayo() {
           reference: loadProjectionReference(),
         });
     if (analysisWaitTimedOut && !isLectura) {
-      rhythmV2 = {
-        value: null,
-        status: "sin_evaluar",
-        motivo: "análisis de audio incompleto",
-        details: rhythmV2.details,
-      };
-      projectionV2 = {
-        value: null,
-        status: "sin_evaluar",
-        motivo: "análisis de audio incompleto",
-        details: projectionV2.details,
-      };
+      if (sessionTakes.length === 0) {
+        rhythmV2 = {
+          value: null,
+          status: "sin_evaluar",
+          motivo: "análisis de audio incompleto",
+          details: rhythmV2.details,
+        };
+        projectionV2 = {
+          value: null,
+          status: "sin_evaluar",
+          motivo: "análisis de audio incompleto",
+          details: projectionV2.details,
+        };
+      } else {
+        // Hay tomas listas: conservar puntuación y marcar muestra parcial.
+        rhythmV2 = {
+          ...rhythmV2,
+          status: typeof rhythmV2.value === "number" ? "muestra_parcial" : "sin_evaluar",
+          motivo: "análisis de audio incompleto",
+        };
+        projectionV2 = {
+          ...projectionV2,
+          status: typeof projectionV2.value === "number" ? "muestra_parcial" : "sin_evaluar",
+          motivo: "análisis de audio incompleto",
+        };
+      }
     }
     // Memorización no se toca; Ritmo/Proyección usan v2 si hay valor.
     if (typeof rhythmV2.value === "number") rhythm = rhythmV2.value;
@@ -684,7 +698,10 @@ function Ensayo() {
       rhythm: { ...rhythmV2, planned: plannedUserLines },
       projection: { ...projectionV2, planned: plannedUserLines },
       memorization: memorizationV2,
-      coveragePartial: false,
+      coveragePartial:
+        analysisWaitTimedOut && sessionTakes.length > 0
+          ? true
+          : rhythmV2.status === "muestra_parcial" || projectionV2.status === "muestra_parcial",
       rubricVersion: null,
       interpretationMode: "consejos",
     };
@@ -902,36 +919,8 @@ function Ensayo() {
             reason: dropReason,
             lines: [],
           };
-          const emptyResult = await requestInterpretationAdvice({ data: { takes: [] } });
-          const interpMode =
-            emptyResult.mode === "rubrica" || emptyResult.mode === "consejos"
-              ? emptyResult.mode
-              : "consejos";
-          metricsV2 = { ...metricsV2, interpretationMode: interpMode };
-          const emptyRubric = emptyResult.rubricScores;
-          if (emptyRubric && memorizationV2.status !== "sin_transcripcion") {
-            metricsV2 = {
-              ...metricsV2,
-              clarity: {
-                value: emptyRubric.clarity.value,
-                status: emptyRubric.clarity.status,
-                motivo: emptyRubric.clarity.motivo ?? dropReason,
-                evaluated: emptyRubric.clarity.evaluated,
-                attempted: emptyRubric.clarity.attempted || plannedUserLines,
-                source: "gemini_rubrica",
-              },
-              expression: {
-                value: emptyRubric.expression.value,
-                status: emptyRubric.expression.status,
-                motivo: emptyRubric.expression.motivo ?? dropReason,
-                evaluated: emptyRubric.expression.evaluated,
-                attempted: emptyRubric.expression.attempted || plannedUserLines,
-                source: "gemini_rubrica",
-              },
-              rubricVersion: emptyRubric.rubricVersion,
-            };
-            score = recomputeScore();
-          }
+          // Sin ida extra al servidor: modo desconocido → Claridad/Expresión locales + aviso.
+          metricsV2 = { ...metricsV2, interpretationMode: "consejos" };
         }
       } catch (error) {
         const failReason = error instanceof Error ? error.message : "no hay conexión";
@@ -943,38 +932,8 @@ function Ensayo() {
           reason: failReason,
           lines: [],
         };
-        try {
-          const probe = await requestInterpretationAdvice({ data: { takes: [] } });
-          const interpMode =
-            probe.mode === "rubrica" || probe.mode === "consejos" ? probe.mode : "consejos";
-          metricsV2 = { ...metricsV2, interpretationMode: interpMode };
-          if (probe.rubricScores && memorizationV2.status !== "sin_transcripcion") {
-            const r = probe.rubricScores;
-            metricsV2 = {
-              ...metricsV2,
-              clarity: {
-                value: null,
-                status: "sin_evaluar",
-                motivo: failReason,
-                evaluated: 0,
-                attempted: plannedUserLines,
-                source: "gemini_rubrica",
-              },
-              expression: {
-                value: null,
-                status: "sin_evaluar",
-                motivo: failReason,
-                evaluated: 0,
-                attempted: plannedUserLines,
-                source: "gemini_rubrica",
-              },
-              rubricVersion: r.rubricVersion,
-            };
-            score = recomputeScore();
-          }
-        } catch {
-          /* modo desconocido: conservar valores locales de consejos */
-        }
+        // Sin sondeo vacío: si no sabemos el modo, conservar valores locales de consejos.
+        metricsV2 = { ...metricsV2, interpretationMode: "consejos" };
       }
     } else if (
       !isLectura &&

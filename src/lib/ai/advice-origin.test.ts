@@ -1,5 +1,11 @@
 import { readFileSync } from "node:fs";
-import { explainMissingTakes, formatAdviceLog, notesOrigin, originLabel } from "./advice-origin.ts";
+import {
+  classifyModelFailure,
+  explainMissingTakes,
+  formatAdviceLog,
+  notesOrigin,
+  originLabel,
+} from "./advice-origin.ts";
 import { parseInterpretationPayload, selectTakesForAnalysis } from "./interpretation.ts";
 import { pipelineCharacterCast } from "./pipeline-cast.ts";
 
@@ -35,6 +41,10 @@ const badModel = notesOrigin({
 assert(badModel.source === "template", "modelo inválido cae al respaldo");
 assert(badModel.reason === "el modelo no está disponible", "el motivo nombra el modelo");
 assert(badModel.model === "gemini-2.5-flash", "el origen conserva el modelo pedido");
+assert(
+  classifyModelFailure(new Error("El modelo respondió 429")) === "límite de Gemini",
+  "429 → límite de Gemini",
+);
 
 const gemini = notesOrigin({
   provider: "gemini",
