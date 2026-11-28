@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo, useState, type ReactNode } from "react";
+import { Component, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { createFileRoute, useNavigate, useRouterState } from "@tanstack/react-router";
 import { toast } from "sonner";
@@ -209,6 +209,7 @@ function ConfigEnsayo() {
   const [browserVoices, setBrowserVoices] = useState<string[]>([]);
   const [preferredVoice, setPreferredVoice] = useState("");
   const [editingCharacterId, setEditingCharacterId] = useState<string | null>(null);
+  const lastAppliedScriptIdFromSearchRef = useRef<string | undefined>(undefined);
 
   const { data: profileData } = useQuery({
     queryKey: ["perfil-usuario"],
@@ -311,16 +312,22 @@ function ConfigEnsayo() {
 
   useEffect(() => {
     if (scriptIdFromSearch) {
+      // Solo aplicar el scriptId de la URL la primera vez o cuando cambie en la URL.
+      if (lastAppliedScriptIdFromSearchRef.current === scriptIdFromSearch) return;
       // Con grupo en la URL, solo preseleccionar si el libreto pertenece a ese grupo.
       if (lockedGrupoId && !isLibretoEnGrupo(lockedGrupoId, scriptIdFromSearch)) {
         const fallback = visibleScripts[0]?.id;
+        // No marcar como aplicado hasta poder elegir un respaldo (catálogo aún vacío).
         if (!fallback) return;
+        lastAppliedScriptIdFromSearchRef.current = scriptIdFromSearch;
         setSelectedScriptId((cur) => (cur ? cur : fallback));
         return;
       }
-      setSelectedScriptId((cur) => (cur === scriptIdFromSearch ? cur : scriptIdFromSearch));
+      lastAppliedScriptIdFromSearchRef.current = scriptIdFromSearch;
+      setSelectedScriptId(scriptIdFromSearch);
       return;
     }
+    lastAppliedScriptIdFromSearchRef.current = undefined;
     if (!profileData || scriptsLoading) return;
     const owned = visibleScripts.filter(
       (script) => script.user_id === currentUserId && script.source_type !== "seed",
@@ -332,9 +339,9 @@ function ConfigEnsayo() {
     )[0];
     const pick = active ?? latest;
     if (!pick) return;
+    // Respaldo automático solo si aún no hay libreto seleccionado.
     setSelectedScriptId((cur) => (cur ? cur : pick.id));
   }, [
-    selectedScriptId,
     visibleScripts,
     scriptIdFromSearch,
     lockedGrupoId,
@@ -565,6 +572,22 @@ function ConfigEnsayo() {
                   setSelectedScriptId(value);
                   setSelectedSceneId("");
                   setSelectedCharacterId(null);
+                  // Marca el scriptId como ya aplicado para no revertir la elección del usuario.
+                  lastAppliedScriptIdFromSearchRef.current = value;
+                  nav({
+                    search: (prev) => ({
+                      ...(typeof prev === "object" && prev !== null && !Array.isArray(prev)
+                        ? (prev as Record<string, unknown>)
+                        : {
+                            ...(modeFromSearch ? { mode: modeFromSearch } : {}),
+                            ...(grupoIdFromSearch || lockedGrupoId
+                              ? { grupoId: grupoIdFromSearch ?? lockedGrupoId }
+                              : {}),
+                          }),
+                      scriptId: value,
+                    }),
+                    replace: true,
+                  });
                 }}
               />
               <SelectField
