@@ -578,18 +578,16 @@ function ConfigEnsayo() {
                   setSelectedCharacterId(null);
                   // Marca el scriptId como ya aplicado para no revertir la elección del usuario.
                   lastAppliedScriptIdFromSearchRef.current = value;
+                  // La ruta no declara validateSearch; el reducer tipa search como never.
                   nav({
-                    search: (prev) => ({
-                      ...(typeof prev === "object" && prev !== null && !Array.isArray(prev)
-                        ? (prev as Record<string, unknown>)
-                        : {
-                            ...(modeFromSearch ? { mode: modeFromSearch } : {}),
-                            ...(grupoIdFromSearch || lockedGrupoId
-                              ? { grupoId: grupoIdFromSearch ?? lockedGrupoId }
-                              : {}),
-                          }),
+                    to: "/configuracion-ensayo",
+                    search: {
+                      ...(modeFromSearch ? { mode: modeFromSearch } : {}),
+                      ...(grupoIdFromSearch || lockedGrupoId
+                        ? { grupoId: grupoIdFromSearch ?? lockedGrupoId }
+                        : {}),
                       scriptId: value,
-                    }),
+                    } as never,
                     replace: true,
                   });
                 }}

@@ -24,6 +24,7 @@ type MetricsV2Like = {
     motivo?: string | null;
     evaluated?: number;
     attempted?: number;
+    source?: string | null;
   } | null;
   expression?: {
     value: number | null;
@@ -31,10 +32,67 @@ type MetricsV2Like = {
     motivo?: string | null;
     evaluated?: number;
     attempted?: number;
+    source?: string | null;
   } | null;
   memorization?: { value: number | null; status?: string; motivo?: string | null } | null;
   coveragePartial?: boolean;
+  interpretationMode?: "consejos" | "rubrica" | string | null;
 } | null;
+
+export const LOCAL_AUDIO_DISCLAIMER = "Esta barra no analiza el audio";
+
+/** Resuelve el estado de Memorización v2 sin tocar scoreRehearsal. */
+export function resolveMemorizationMetric(input: {
+  isLectura: boolean;
+  acceptedCount: number;
+  finalTranscriptCount: number;
+  sttError: string | null;
+  hasSpokenNote: boolean;
+  memorization: number;
+  skipped: number;
+  finishReason: "done" | "manual";
+}): { value: number | null; status: string; motivo: string | null } {
+  if (input.isLectura) {
+    return { value: null, status: "no_aplica", motivo: "modo lectura" };
+  }
+
+  const noAccepted = input.acceptedCount === 0;
+  const noSpoken = !input.hasSpokenNote;
+
+  if (noAccepted && noSpoken && (input.finalTranscriptCount === 0 || input.sttError)) {
+    // Finalizar sin hablar (sin fallo de STT) = omisiones registradas, no "Sin transcripción".
+    if (!input.sttError && (input.finishReason === "manual" || input.skipped > 0)) {
+      return {
+        value: input.memorization,
+        status: "ok",
+        motivo: "omisión registrada",
+      };
+    }
+    return {
+      value: null,
+      status: "sin_transcripcion",
+      motivo: input.sttError ?? "sin transcripción usable",
+    };
+  }
+
+  if (noAccepted && (input.hasSpokenNote || input.finalTranscriptCount > 0)) {
+    return {
+      value: input.memorization,
+      status: "ok",
+      motivo: "intentos sin coincidencia",
+    };
+  }
+
+  if (input.sttError && input.acceptedCount > 0) {
+    return {
+      value: input.memorization,
+      status: "ok",
+      motivo: "evidencia incompleta",
+    };
+  }
+
+  return { value: input.memorization, status: "ok", motivo: null };
+}
 
 function statusLabel(status: string | undefined, motivo: string | null | undefined): string {
   switch (status) {
@@ -103,19 +161,22 @@ export function buildMetricBars(input: {
         label: "Memorizacion",
         value: null,
         display: "Sin transcripción",
-        detail: m.memorization.motivo,
+        detail: m.memorization.motivo ?? null,
         showBar: false,
       };
     }
+    const memMotivo = m?.memorization?.motivo ?? null;
     return {
       key: "memorization",
       label: "Memorizacion",
-      value: input.memorization,
-      display: `${input.memorization}%`,
-      detail: null,
+      value: typeof m?.memorization?.value === "number" ? m.memorization.value : input.memorization,
+      display: `${typeof m?.memorization?.value === "number" ? m.memorization.value : input.memorization}%`,
+      detail: memMotivo,
       showBar: true,
     };
   })();
+
+  const localVoiceDetail = m?.interpretationMode === "rubrica" ? null : LOCAL_AUDIO_DISCLAIMER;
 
   const clarity: MetricBarView = (() => {
     if (m?.clarity) {
@@ -153,7 +214,7 @@ export function buildMetricBars(input: {
       label: "Claridad",
       value: input.clarity,
       display: `${input.clarity}%`,
-      detail: null,
+      detail: localVoiceDetail,
       showBar: true,
     };
   })();
@@ -194,7 +255,7 @@ export function buildMetricBars(input: {
       label: "Expresion",
       value: input.expression,
       display: `${input.expression}%`,
-      detail: null,
+      detail: localVoiceDetail,
       showBar: true,
     };
   })();
@@ -207,7 +268,7 @@ export function buildMetricBars(input: {
           label: "Ritmo",
           value: null,
           display: statusLabel(m.rhythm.status, m.rhythm.motivo) || "Sin evaluar",
-          detail: m.rhythm.motivo,
+          detail: m.rhythm.motivo ?? null,
           showBar: false,
         };
       }
@@ -241,7 +302,7 @@ export function buildMetricBars(input: {
           label: "Proyeccion",
           value: null,
           display: statusLabel(m.projection.status, m.projection.motivo) || "Sin evaluar",
-          detail: m.projection.motivo,
+          detail: m.projection.motivo ?? null,
           showBar: false,
         };
       }

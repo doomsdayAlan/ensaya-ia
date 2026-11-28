@@ -134,6 +134,7 @@ export type LocalRehearsalReport = {
     } | null;
     coveragePartial?: boolean;
     rubricVersion?: string | null;
+    interpretationMode?: "consejos" | "rubrica" | string | null;
   } | null;
   lineNotes?: RehearsalLineNote[];
   interpretation?: {

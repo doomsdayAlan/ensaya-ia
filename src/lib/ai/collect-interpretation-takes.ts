@@ -1,6 +1,7 @@
 import { listGrabacionesByScript, type StoredGrupoGrabacion } from "@/lib/grupo-recordings";
 import { selectTakesForAnalysis } from "@/lib/ai/interpretation";
 import type { InterpretationTakeInput } from "@/lib/ai/run-interpretation";
+import { getTakeWav } from "@/lib/audio/take-registry";
 
 export type InterpretationLineDraft = {
   lineId: string;
@@ -47,13 +48,22 @@ export async function collectInterpretationTakes(input: {
   const candidates = input.lines.flatMap((line) => {
     const row = byLine.get(line.lineId);
     if (!row) return [];
+    const takeId = row.takeId ?? row.analysis?.takeId ?? null;
+    const wav = takeId ? getTakeWav(takeId) : null;
+    const useWav = Boolean(wav && wav.size > 0);
+    const blob = useWav && wav ? wav : row.blob;
+    const mimeType = useWav ? "audio/wav" : row.mimeType || "audio/webm";
+    const durationSec =
+      row.durationSec ?? (row.analysis?.durationMs != null ? row.analysis.durationMs / 1000 : 0);
     return [
       {
         ...line,
-        durationSec: row.durationSec ?? 0,
-        byteLength: row.blob.size,
-        mimeType: row.mimeType || "audio/webm",
-        blob: row.blob,
+        durationSec,
+        byteLength: blob.size,
+        mimeType,
+        blob,
+        takeId: takeId ?? undefined,
+        analysis: row.analysis ?? null,
       },
     ];
   });
@@ -61,8 +71,7 @@ export async function collectInterpretationTakes(input: {
   const selection = selectTakesForAnalysis(candidates);
   const takes: InterpretationTakeInput[] = [];
   for (const take of selection.kept) {
-    const row = byLine.get(take.lineId);
-    const analysis = row?.analysis ?? null;
+    const analysis = take.analysis;
     takes.push({
       lineId: take.lineId,
       text: take.text,
@@ -73,7 +82,7 @@ export async function collectInterpretationTakes(input: {
       durationSec: take.durationSec,
       mimeType: take.mimeType,
       audioBase64: await blobToBase64(take.blob),
-      takeId: row?.takeId ?? analysis?.takeId ?? undefined,
+      takeId: take.takeId ?? analysis?.takeId ?? undefined,
       direccion: take.cue || take.baseEmotion || undefined,
       duracionMs: analysis?.durationMs ?? Math.round(take.durationSec * 1000),
       segmentos: analysis?.segmentos,

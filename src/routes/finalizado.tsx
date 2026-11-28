@@ -380,12 +380,17 @@ function Finalizado() {
           </div>
           {reviewPanel === "detail" && (
             <div className="grid sm:grid-cols-5 gap-2 mb-4">
-              {scores.map((item) => (
-                <div key={item.label} className="rounded-lg border border-border/50 bg-surface p-3">
+              {metricBars.map((item) => (
+                <div key={item.key} className="rounded-lg border border-border/50 bg-surface p-3">
                   <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
                     {item.label}
                   </div>
-                  <div className="text-lg font-medium mt-1">{item.value}</div>
+                  <div className="text-lg font-medium mt-1">{item.display}</div>
+                  {item.detail ? (
+                    <p className="mt-1 text-[10px] text-muted-foreground leading-snug">
+                      {item.detail}
+                    </p>
+                  ) : null}
                 </div>
               ))}
             </div>

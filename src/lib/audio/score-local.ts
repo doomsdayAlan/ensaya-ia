@@ -9,6 +9,7 @@ export type MetricStatus =
   | "sin_pauta_ritmo"
   | "sin_referencia_fiable"
   | "sin_audio"
+  | "sin_evaluar"
   | "muestra_parcial";
 
 export type LocalMetricResult = {

@@ -1,5 +1,10 @@
 import assert from "node:assert/strict";
-import { buildMetricBars, overallFromBars } from "./metrics-display.ts";
+import {
+  buildMetricBars,
+  LOCAL_AUDIO_DISCLAIMER,
+  overallFromBars,
+  resolveMemorizationMetric,
+} from "./metrics-display.ts";
 
 function expect(condition: unknown, label: string) {
   assert.ok(condition, label);
@@ -28,6 +33,14 @@ const sinTrans = buildMetricBars({
   projection: 50,
   metricsV2: {
     memorization: { value: null, status: "sin_transcripcion", motivo: "sin STT" },
+    clarity: { value: null, status: "sin_evaluar", motivo: "sin STT", evaluated: 0, attempted: 2 },
+    expression: {
+      value: null,
+      status: "sin_evaluar",
+      motivo: "sin STT",
+      evaluated: 0,
+      attempted: 2,
+    },
     rhythm: { value: 50, status: "ok", motivo: null },
     projection: { value: null, status: "sin_referencia_fiable", motivo: "sin referencia" },
   },
@@ -35,6 +48,10 @@ const sinTrans = buildMetricBars({
 expect(
   sinTrans.find((b) => b.key === "memorization")?.display === "Sin transcripción",
   "Sin transcripción",
+);
+expect(
+  sinTrans.find((b) => b.key === "clarity")?.display === "Sin evaluar",
+  "claridad sin evaluar",
 );
 expect(
   sinTrans.find((b) => b.key === "projection")?.display === "Sin referencia fiable",
@@ -69,5 +86,102 @@ expect(clarity?.detail?.includes("6 de 10") === true, "cobertura en detalle");
 
 const overall = overallFromBars(partial, 83, true);
 expect(overall.label === "Muestra parcial", "nota global Muestra parcial");
+
+const consejos = buildMetricBars({
+  mode: "individual",
+  memorization: 80,
+  clarity: 80,
+  expression: 70,
+  rhythm: 60,
+  projection: 50,
+  metricsV2: { interpretationMode: "consejos" },
+});
+expect(
+  consejos.find((b) => b.key === "clarity")?.detail === LOCAL_AUDIO_DISCLAIMER,
+  "aviso local en Claridad (consejos)",
+);
+expect(
+  consejos.find((b) => b.key === "expression")?.detail === LOCAL_AUDIO_DISCLAIMER,
+  "aviso local en Expresión (consejos)",
+);
+
+expect(
+  resolveMemorizationMetric({
+    isLectura: true,
+    acceptedCount: 0,
+    finalTranscriptCount: 0,
+    sttError: null,
+    hasSpokenNote: false,
+    memorization: 0,
+    skipped: 0,
+    finishReason: "manual",
+  }).status === "no_aplica",
+  "resolve: lectura → no_aplica",
+);
+
+expect(
+  resolveMemorizationMetric({
+    isLectura: false,
+    acceptedCount: 0,
+    finalTranscriptCount: 0,
+    sttError: "micrófono bloqueado",
+    hasSpokenNote: false,
+    memorization: 0,
+    skipped: 0,
+    finishReason: "manual",
+  }).status === "sin_transcripcion",
+  "resolve: error STT → sin_transcripcion",
+);
+
+const omit = resolveMemorizationMetric({
+  isLectura: false,
+  acceptedCount: 0,
+  finalTranscriptCount: 0,
+  sttError: null,
+  hasSpokenNote: false,
+  memorization: 0,
+  skipped: 2,
+  finishReason: "manual",
+});
+expect(
+  omit.status === "ok" && omit.motivo === "omisión registrada",
+  "resolve: sin hablar → omisión",
+);
+
+const mismatch = resolveMemorizationMetric({
+  isLectura: false,
+  acceptedCount: 0,
+  finalTranscriptCount: 3,
+  sttError: null,
+  hasSpokenNote: true,
+  memorization: 0,
+  skipped: 0,
+  finishReason: "manual",
+});
+expect(
+  mismatch.status === "ok" && mismatch.motivo === "intentos sin coincidencia",
+  "resolve: texto sin coincidencia",
+);
+
+const incomplete = resolveMemorizationMetric({
+  isLectura: false,
+  acceptedCount: 2,
+  finalTranscriptCount: 3,
+  sttError: "red perdida",
+  hasSpokenNote: true,
+  memorization: 40,
+  skipped: 0,
+  finishReason: "done",
+});
+expect(
+  incomplete.status === "ok" && incomplete.motivo === "evidencia incompleta",
+  "resolve: STT falló en una línea",
+);
+
+const sinTransOverall = overallFromBars(sinTrans, 0, false);
+expect(
+  sinTransOverall.score !== null && sinTransOverall.label === "Perfil parcial",
+  "sin transcripción → perfil parcial sin promediar claridad/expresión nulas",
+);
 
 console.log("METRICS DISPLAY TESTS PASSED");

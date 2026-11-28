@@ -121,9 +121,28 @@ function adviceFromRubric(payload: RubricPayload, notice: string | null): Interp
   };
 }
 
+function emptyRubricScores(attempted: number, motivo: string): InterpretationRubricScores {
+  const base = {
+    value: null as number | null,
+    status: "sin_evaluar" as const,
+    motivo,
+    evaluated: 0,
+    attempted,
+    details: [],
+  };
+  return {
+    clarity: { ...base },
+    expression: { ...base },
+    rubricVersion: RUBRIC_VERSION,
+    mode: "rubrica",
+    lines: [],
+  };
+}
+
 export async function runInterpretationAdvice(takes: InterpretationTakeInput[]): Promise<{
   advice: InterpretationAdvice | null;
   rubricScores: InterpretationRubricScores | null;
+  mode: "consejos" | "rubrica";
 }> {
   const started = Date.now();
   const model = interpretationModel();
@@ -150,41 +169,44 @@ export async function runInterpretationAdvice(takes: InterpretationTakeInput[]):
       result: origin.source === "gemini" ? "gemini" : "fallback",
       reason: origin.reason,
     });
-    return { advice: withOrigin(advice, origin), rubricScores };
+    return { advice: withOrigin(advice, origin), rubricScores, mode };
   };
 
   if (!apiKey) {
     const reason = "no hay clave en el servidor";
-    return finish(interpretationResult(null, reason), {
-      source: "template",
-      model,
-      reason,
-    });
+    return finish(
+      interpretationResult(null, reason),
+      { source: "template", model, reason },
+      mode === "rubrica" ? emptyRubricScores(selection.kept.length, reason) : null,
+    );
   }
 
   if (selection.kept.length === 0) {
     const reason = selection.dropReason ?? "no hubo tomas de audio válidas";
-    return finish(interpretationResult(null, reason), {
-      source: "template",
-      model,
-      reason,
-    });
+    return finish(
+      interpretationResult(null, reason),
+      { source: "template", model, reason },
+      mode === "rubrica" ? emptyRubricScores(0, reason) : null,
+    );
   }
 
   const parts: Array<{ text: string } | { inlineData: { mimeType: string; data: string } }> = [];
   const expectedRubric = new Map<string, RubricTakeMeta>();
+  let skippedNoAnalysis = 0;
 
   for (const take of selection.kept) {
     if (mode === "rubrica") {
       const takeId = take.takeId?.trim() || `take-${take.lineId}`;
+      const segmentos = take.segmentos && take.segmentos.length > 0 ? take.segmentos : null;
+      if (!segmentos) {
+        // Sin análisis de audio: no inventar S1; queda fuera de la muestra remota.
+        skippedNoAnalysis += 1;
+        continue;
+      }
       const duracionMs =
         typeof take.duracionMs === "number" && Number.isFinite(take.duracionMs)
           ? Math.round(take.duracionMs)
           : Math.round(take.durationSec * 1000);
-      const segmentos =
-        take.segmentos && take.segmentos.length > 0
-          ? take.segmentos
-          : [{ id: "S1", inicioMs: 0, finMs: Math.max(0, duracionMs) }];
       const metadatos = {
         lineId: take.lineId,
         takeId,
@@ -207,24 +229,42 @@ export async function runInterpretationAdvice(takes: InterpretationTakeInput[]):
         segmentIds: segmentos.map((s) => s.id),
       });
       parts.push({ text: JSON.stringify(metadatos) });
-    } else {
       parts.push({
-        text: [
-          `lineId: ${take.lineId}`,
-          `Texto esperado: ${take.text}`,
-          `Acotación: ${take.cue || "ninguna"}`,
-          `Emoción esperada: ${take.baseEmotion || "sin indicación"}`,
-          `Contexto de la escena: ${take.sceneContext || "sin contexto"}`,
-          `Transcripción de lo dicho: ${take.spoken || "sin transcripción"}`,
-        ].join("\n"),
+        inlineData: {
+          mimeType: mimeForAudio(take.mimeType),
+          data: take.audioBase64,
+        },
       });
+      continue;
     }
+    parts.push({
+      text: [
+        `lineId: ${take.lineId}`,
+        `Texto esperado: ${take.text}`,
+        `Acotación: ${take.cue || "ninguna"}`,
+        `Emoción esperada: ${take.baseEmotion || "sin indicación"}`,
+        `Contexto de la escena: ${take.sceneContext || "sin contexto"}`,
+        `Transcripción de lo dicho: ${take.spoken || "sin transcripción"}`,
+      ].join("\n"),
+    });
     parts.push({
       inlineData: {
         mimeType: mimeForAudio(take.mimeType),
         data: take.audioBase64,
       },
     });
+  }
+
+  if (mode === "rubrica" && expectedRubric.size === 0) {
+    const reason =
+      skippedNoAnalysis > 0
+        ? "sin análisis de audio en las tomas"
+        : "no hubo tomas de audio válidas";
+    return finish(
+      interpretationResult(null, reason),
+      { source: "template", model, reason },
+      emptyRubricScores(selection.kept.length, reason),
+    );
   }
 
   const controller = new AbortController();
@@ -261,36 +301,58 @@ export async function runInterpretationAdvice(takes: InterpretationTakeInput[]):
     });
     if (!response.ok) {
       const reason = classifyModelFailure(new Error(`El modelo respondió ${response.status}`));
-      return finish(interpretationResult(null, reason), { source: "template", model, reason });
+      return finish(
+        interpretationResult(null, reason),
+        { source: "template", model, reason },
+        mode === "rubrica" ? emptyRubricScores(selection.kept.length, reason) : null,
+      );
     }
     const text = extractText(await response.json());
     const start = text.indexOf("{");
     const end = text.lastIndexOf("}");
     if (start < 0 || end <= start) {
       const reason = "respuesta inválida del modelo";
-      return finish(interpretationResult(null, reason), { source: "template", model, reason });
+      return finish(
+        interpretationResult(null, reason),
+        { source: "template", model, reason },
+        mode === "rubrica" ? emptyRubricScores(selection.kept.length, reason) : null,
+      );
     }
     let json: unknown;
     try {
       json = JSON.parse(text.slice(start, end + 1)) as unknown;
     } catch {
       const reason = "respuesta inválida del modelo";
-      return finish(interpretationResult(null, reason), { source: "template", model, reason });
+      return finish(
+        interpretationResult(null, reason),
+        { source: "template", model, reason },
+        mode === "rubrica" ? emptyRubricScores(selection.kept.length, reason) : null,
+      );
     }
 
     if (mode === "rubrica") {
       const rubric = parseRubricPayload(json, expectedRubric);
       if (!rubric) {
         const reason = "respuesta inválida del modelo";
-        return finish(interpretationResult(null, reason), { source: "template", model, reason });
+        return finish(
+          interpretationResult(null, reason),
+          { source: "template", model, reason },
+          emptyRubricScores(selection.kept.length, reason),
+        );
       }
       const attempted = selection.kept.length;
       const clarity = aggregateRubricMetric(rubric.lines, "claridad", attempted);
       const expression = aggregateRubricMetric(rubric.lines, "expresion", attempted);
-      const advice = interpretationResult(
-        adviceFromRubric(rubric, selection.notice),
-        selection.notice,
-      );
+      const notice =
+        skippedNoAnalysis > 0
+          ? [
+              selection.notice,
+              `${skippedNoAnalysis} toma(s) sin análisis de audio quedaron sin evaluar.`,
+            ]
+              .filter(Boolean)
+              .join(" ")
+          : selection.notice;
+      const advice = interpretationResult(adviceFromRubric(rubric, notice), notice);
       if (advice && !advice.disclaimer) advice.disclaimer = INTERPRETATION_DISCLAIMER;
       return finish(
         advice,
@@ -320,7 +382,11 @@ export async function runInterpretationAdvice(takes: InterpretationTakeInput[]):
     return finish(advice, { source: "gemini", model, reason: null });
   } catch (error) {
     const reason = classifyModelFailure(error);
-    return finish(interpretationResult(null, reason), { source: "template", model, reason });
+    return finish(
+      interpretationResult(null, reason),
+      { source: "template", model, reason },
+      mode === "rubrica" ? emptyRubricScores(selection.kept.length, reason) : null,
+    );
   } finally {
     clearTimeout(timer);
   }

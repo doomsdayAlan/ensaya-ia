@@ -74,9 +74,14 @@ import {
 } from "@/lib/grupos-api";
 import { analyzeTakeBlob, createTakeId } from "@/lib/audio/analyze-take";
 import { scoreProjectionLocal, scoreRhythmLocal } from "@/lib/audio/score-local";
-import { listSessionTakeAnalyses, registerAnalyzedTake } from "@/lib/audio/take-registry";
+import {
+  clearTakeRegistry,
+  listSessionTakeAnalyses,
+  registerAnalyzedTake,
+} from "@/lib/audio/take-registry";
 import { loadProjectionReference, saveProjectionReference } from "@/lib/audio/voice-reference";
 import { patchGrabacionAnalysis } from "@/lib/grupo-recordings";
+import { resolveMemorizationMetric } from "@/lib/metrics-display";
 import { desktopNotice, isOfflineMode, sessionSuccess } from "@/lib/session-prefs";
 
 export const Route = createFileRoute("/ensayo")({
@@ -166,6 +171,10 @@ function Ensayo() {
   const [groupAudioUrls, setGroupAudioUrls] = useState<Record<string, string>>({});
   const advancingRef = useRef(false);
   const scoresRef = useRef<number[]>([]);
+  /** Resultados finales de STT (también si no coinciden). */
+  const finalTranscriptCountRef = useRef(0);
+  /** Último error de reconocimiento en la sesión. */
+  const sttErrorRef = useRef<string | null>(null);
   const skippedRef = useRef(0);
   const repeatedRef = useRef(0);
   const lineNotesRef = useRef<RehearsalLineNote[]>([]);
@@ -576,12 +585,16 @@ function Ensayo() {
     setIsRehearsing(false);
     setIsSpeaking(false);
 
-    // Dar un margen breve a los análisis en segundo plano (sin bloquear si fallan).
+    // Esperar análisis en segundo plano (máx. 6 s). No bloquea el avance durante el ensayo.
+    let analysisWaitTimedOut = false;
     if (pendingAnalysisRef.current.size) {
-      await Promise.race([
-        Promise.allSettled([...pendingAnalysisRef.current]),
-        new Promise((resolve) => window.setTimeout(resolve, 2000)),
+      setClosingMessage("Analizando audio…");
+      const settled = Promise.allSettled([...pendingAnalysisRef.current]);
+      const waitResult = await Promise.race([
+        settled.then(() => "done" as const),
+        new Promise<"timeout">((resolve) => window.setTimeout(() => resolve("timeout"), 6000)),
       ]);
+      analysisWaitTimedOut = waitResult === "timeout";
     }
 
     const skipped = skippedRef.current;
@@ -628,35 +641,43 @@ function Ensayo() {
       if (note.spoken) spokenByLineId[note.lineId] = note.spoken;
     }
     const plannedUserLines = userLinesTotal || Math.max(1, userLinesCompleted);
-    const rhythmV2 = isLectura
+    let rhythmV2 = isLectura
       ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
       : scoreRhythmLocal({ takes: sessionTakes, spokenByLineId });
-    const projectionV2 = isLectura
+    let projectionV2 = isLectura
       ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
       : scoreProjectionLocal({
           takes: sessionTakes,
           reference: loadProjectionReference(),
         });
+    if (analysisWaitTimedOut && !isLectura) {
+      rhythmV2 = {
+        value: null,
+        status: "sin_evaluar",
+        motivo: "análisis de audio incompleto",
+        details: rhythmV2.details,
+      };
+      projectionV2 = {
+        value: null,
+        status: "sin_evaluar",
+        motivo: "análisis de audio incompleto",
+        details: projectionV2.details,
+      };
+    }
     // Memorización no se toca; Ritmo/Proyección usan v2 si hay valor.
     if (typeof rhythmV2.value === "number") rhythm = rhythmV2.value;
     if (typeof projectionV2.value === "number") projection = projectionV2.value;
-    const memorizationV2 = isLectura
-      ? {
-          value: null as number | null,
-          status: "no_aplica",
-          motivo: "modo lectura",
-        }
-      : scoresRef.current.length === 0 && skipped === 0
-        ? {
-            value: null as number | null,
-            status: "sin_transcripcion",
-            motivo: "sin transcripción usable",
-          }
-        : {
-            value: memorization,
-            status: "ok",
-            motivo: null as string | null,
-          };
+    const hasSpokenNote = lineNotesRef.current.some((note) => Boolean(note.spoken?.trim()));
+    const memorizationV2 = resolveMemorizationMetric({
+      isLectura,
+      acceptedCount: scoresRef.current.length,
+      finalTranscriptCount: finalTranscriptCountRef.current,
+      sttError: sttErrorRef.current,
+      hasSpokenNote,
+      memorization,
+      skipped,
+      finishReason: reason,
+    });
     let metricsV2: NonNullable<
       import("@/lib/rehearsal-runtime").LocalRehearsalReport["metricsV2"]
     > = {
@@ -665,8 +686,47 @@ function Ensayo() {
       memorization: memorizationV2,
       coveragePartial: false,
       rubricVersion: null,
+      interpretationMode: "consejos",
     };
-    score = Math.round((memorization + clarity + expression + rhythm + projection) / 5);
+    if (memorizationV2.status === "sin_transcripcion") {
+      metricsV2 = {
+        ...metricsV2,
+        clarity: {
+          value: null,
+          status: "sin_evaluar",
+          motivo: memorizationV2.motivo ?? "sin transcripción",
+          evaluated: 0,
+          attempted: plannedUserLines,
+          source: "local",
+        },
+        expression: {
+          value: null,
+          status: "sin_evaluar",
+          motivo: memorizationV2.motivo ?? "sin transcripción",
+          evaluated: 0,
+          attempted: plannedUserLines,
+          source: "local",
+        },
+      };
+    }
+    const recomputeScore = () => {
+      const vals: number[] = [];
+      if (typeof memorizationV2.value === "number") vals.push(memorizationV2.value);
+      if (metricsV2.clarity) {
+        if (typeof metricsV2.clarity.value === "number") vals.push(metricsV2.clarity.value);
+      } else if (!isLectura) {
+        vals.push(clarity);
+      }
+      if (metricsV2.expression) {
+        if (typeof metricsV2.expression.value === "number") vals.push(metricsV2.expression.value);
+      } else if (!isLectura) {
+        vals.push(expression);
+      }
+      if (typeof rhythmV2.value === "number") vals.push(rhythmV2.value);
+      if (typeof projectionV2.value === "number") vals.push(projectionV2.value);
+      return vals.length ? Math.round(vals.reduce((sum, n) => sum + n, 0) / vals.length) : 0;
+    };
+    score = recomputeScore();
     const endedAt = new Date().toISOString();
     const fallbackFeedback = isLectura
       ? "Modo lectura: se reprodujeron las líneas sin evaluar memorización."
@@ -772,6 +832,9 @@ function Ensayo() {
           if (interpretation && collected.notice && !interpretation.notice) {
             interpretation = { ...interpretation, notice: collected.notice };
           }
+          const interpMode =
+            result.mode === "rubrica" || result.mode === "consejos" ? result.mode : "consejos";
+          metricsV2 = { ...metricsV2, interpretationMode: interpMode };
           const rubric = result.rubricScores;
           if (rubric) {
             if (typeof rubric.clarity.value === "number") clarity = rubric.clarity.value;
@@ -803,29 +866,115 @@ function Ensayo() {
                 rhythmV2.status === "muestra_parcial" ||
                 projectionV2.status === "muestra_parcial",
             };
-            score = Math.round((memorization + clarity + expression + rhythm + projection) / 5);
+            score = recomputeScore();
+          } else if (interpMode === "rubrica" && memorizationV2.status !== "sin_transcripcion") {
+            const motivo =
+              interpretation?.reason ?? result.advice?.reason ?? "sin evaluación de rúbrica";
+            metricsV2 = {
+              ...metricsV2,
+              clarity: {
+                value: null,
+                status: "sin_evaluar",
+                motivo,
+                evaluated: 0,
+                attempted: plannedUserLines,
+                source: "gemini_rubrica",
+              },
+              expression: {
+                value: null,
+                status: "sin_evaluar",
+                motivo,
+                evaluated: 0,
+                attempted: plannedUserLines,
+                source: "gemini_rubrica",
+              },
+            };
+            score = recomputeScore();
           }
         } else {
-          const reason =
+          const dropReason =
             takeBlockRef.current ?? collected.dropReason ?? "no hubo tomas de audio válidas";
           interpretation = {
             disclaimer: INTERPRETATION_DISCLAIMER,
-            notice: reason,
+            notice: dropReason,
             source: "template",
             model: null,
-            reason,
+            reason: dropReason,
             lines: [],
           };
+          const emptyResult = await requestInterpretationAdvice({ data: { takes: [] } });
+          const interpMode =
+            emptyResult.mode === "rubrica" || emptyResult.mode === "consejos"
+              ? emptyResult.mode
+              : "consejos";
+          metricsV2 = { ...metricsV2, interpretationMode: interpMode };
+          const emptyRubric = emptyResult.rubricScores;
+          if (emptyRubric && memorizationV2.status !== "sin_transcripcion") {
+            metricsV2 = {
+              ...metricsV2,
+              clarity: {
+                value: emptyRubric.clarity.value,
+                status: emptyRubric.clarity.status,
+                motivo: emptyRubric.clarity.motivo ?? dropReason,
+                evaluated: emptyRubric.clarity.evaluated,
+                attempted: emptyRubric.clarity.attempted || plannedUserLines,
+                source: "gemini_rubrica",
+              },
+              expression: {
+                value: emptyRubric.expression.value,
+                status: emptyRubric.expression.status,
+                motivo: emptyRubric.expression.motivo ?? dropReason,
+                evaluated: emptyRubric.expression.evaluated,
+                attempted: emptyRubric.expression.attempted || plannedUserLines,
+                source: "gemini_rubrica",
+              },
+              rubricVersion: emptyRubric.rubricVersion,
+            };
+            score = recomputeScore();
+          }
         }
-      } catch {
+      } catch (error) {
+        const failReason = error instanceof Error ? error.message : "no hay conexión";
         interpretation = {
           disclaimer: INTERPRETATION_DISCLAIMER,
-          notice: "no hay conexión",
+          notice: failReason,
           source: "template",
           model: null,
-          reason: "no hay conexión",
+          reason: failReason,
           lines: [],
         };
+        try {
+          const probe = await requestInterpretationAdvice({ data: { takes: [] } });
+          const interpMode =
+            probe.mode === "rubrica" || probe.mode === "consejos" ? probe.mode : "consejos";
+          metricsV2 = { ...metricsV2, interpretationMode: interpMode };
+          if (probe.rubricScores && memorizationV2.status !== "sin_transcripcion") {
+            const r = probe.rubricScores;
+            metricsV2 = {
+              ...metricsV2,
+              clarity: {
+                value: null,
+                status: "sin_evaluar",
+                motivo: failReason,
+                evaluated: 0,
+                attempted: plannedUserLines,
+                source: "gemini_rubrica",
+              },
+              expression: {
+                value: null,
+                status: "sin_evaluar",
+                motivo: failReason,
+                evaluated: 0,
+                attempted: plannedUserLines,
+                source: "gemini_rubrica",
+              },
+              rubricVersion: r.rubricVersion,
+            };
+            score = recomputeScore();
+          }
+        } catch {
+          /* modo desconocido: conservar valores locales de consejos */
+        }
       }
     } else if (
       !isLectura &&
@@ -843,6 +992,18 @@ function Ensayo() {
       };
     }
 
+    if (metricsV2.clarity) {
+      clarity = typeof metricsV2.clarity.value === "number" ? metricsV2.clarity.value : 0;
+    }
+    if (metricsV2.expression) {
+      expression = typeof metricsV2.expression.value === "number" ? metricsV2.expression.value : 0;
+    }
+    if (typeof rhythmV2.value === "number") rhythm = rhythmV2.value;
+    else if (rhythmV2.value == null && (analysisWaitTimedOut || isLectura)) rhythm = 0;
+    if (typeof projectionV2.value === "number") projection = projectionV2.value;
+    else if (projectionV2.value == null && (analysisWaitTimedOut || isLectura)) projection = 0;
+    score = recomputeScore();
+
     try {
       saveLocalReport(
         {
@@ -858,7 +1019,8 @@ function Ensayo() {
           totalLines: lines.length,
           skippedLines: skipped,
           repeatedLines: repeated,
-          memorization,
+          memorization:
+            typeof memorizationV2.value === "number" ? memorizationV2.value : memorization,
           clarity,
           expression,
           rhythm,
@@ -1069,6 +1231,8 @@ function Ensayo() {
             setTranscript(text);
             return;
           }
+          // Cuenta todo resultado final, también si luego no coincide con la línea.
+          finalTranscriptCountRef.current += 1;
           // Acumula pedazos finales de la misma linea y evalua tras una pausa,
           // para no contar cada fragmento de una linea larga como repeticion.
           accumulatedFinalRef.current = text;
@@ -1087,6 +1251,7 @@ function Ensayo() {
           }, 1200);
         },
         onError: (message) => {
+          sttErrorRef.current = message;
           setConnectionStatus(message);
           toast.error(message, { id: "ensayo-microfono" });
         },
@@ -1225,13 +1390,21 @@ function Ensayo() {
       return;
     }
 
+    clearTakeRegistry();
+    scoresRef.current = [];
+    finalTranscriptCountRef.current = 0;
+    sttErrorRef.current = null;
+    skippedRef.current = 0;
+    repeatedRef.current = 0;
+    lineNotesRef.current = [];
+    failedLineIdRef.current = null;
+
     if (isLecturaMode) {
       if (typeof window !== "undefined") {
         window.speechSynthesis.getVoices();
       }
       isPausedRef.current = false;
       setIsPaused(false);
-      lineNotesRef.current = [];
       setIsRehearsing(true);
       setConnectionStatus("Lectura iniciada. Se leen todas las líneas en voz alta.");
       sessionSuccess("Modo lectura: sin micrófono para avanzar.");
@@ -1247,7 +1420,6 @@ function Ensayo() {
     }
     isPausedRef.current = false;
     setIsPaused(false);
-    lineNotesRef.current = [];
     setIsRehearsing(true);
     setConnectionStatus("Ensayo iniciado. Los demás papeles se leen con la voz del navegador.");
     sessionSuccess("Ensayo iniciado. Los demás papeles se leen con la voz de tu navegador.");
@@ -1279,7 +1451,10 @@ function Ensayo() {
     stopListen();
     stopSpeaking();
     stopPlaybackAudio();
+    clearTakeRegistry();
     scoresRef.current = [];
+    finalTranscriptCountRef.current = 0;
+    sttErrorRef.current = null;
     skippedRef.current = 0;
     repeatedRef.current = 0;
     lineNotesRef.current = [];
