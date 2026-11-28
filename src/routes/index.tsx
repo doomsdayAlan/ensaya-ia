@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { Play, Drama, ArrowRight, Crown, MoreVertical } from "lucide-react";
+import { Play, ArrowRight, MoreVertical } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import { TopBar } from "@/components/TopBar";
 import { formatRelativeDate } from "@/lib/rehearsal-data";
@@ -45,8 +45,12 @@ function Index() {
               Iniciar nuevo ensayo
             </Link>
           </div>
-          <div className="hidden lg:flex justify-center">
-            <Drama className="w-56 h-56 text-brand" strokeWidth={0.8} />
+          <div className="hidden lg:flex justify-center items-center">
+            <img
+              src="/mascaras-teatrales.png"
+              alt="Máscaras teatrales de comedia y tragedia"
+              className="h-[300px] w-[300px] object-contain drop-shadow-lg"
+            />
           </div>
         </div>
       </section>
@@ -79,7 +83,6 @@ function Index() {
         {recentRehearsals.map((rehearsal) => {
           const title = rehearsal.script?.title ?? "Ensayo sin libreto";
           const scene = rehearsal.scene?.title ?? "Sin escena";
-          const Icon = title.toLowerCase().includes("hamlet") ? Crown : Drama;
           const mode = rehearsal.mode === "individual" ? "Individual" : rehearsal.mode;
 
           return (
@@ -87,8 +90,8 @@ function Index() {
               key={rehearsal.id}
               className="flex items-center gap-4 bg-card border border-border/60 rounded-xl p-4 hover:border-primary/30 transition"
             >
-              <div className="w-11 h-11 rounded-lg border border-border bg-surface grid place-items-center text-primary">
-                <Icon className="w-5 h-5" />
+              <div className="w-11 h-11 rounded-lg border border-border bg-surface grid place-items-center overflow-hidden">
+                <img src="/icono-mascaras.png" alt="" className="size-full object-contain p-1" />
               </div>
               <div className="flex-1 min-w-0">
                 <div className="font-medium">{title}</div>

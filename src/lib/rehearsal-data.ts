@@ -323,6 +323,16 @@ export async function getSceneLines(sceneId: string): Promise<ScriptLineWithChar
   }));
 }
 
+function localSetupMatchesRequest(
+  local: ScriptSetup | null | undefined,
+  scriptId?: string,
+  sceneId?: string,
+): local is ScriptSetup {
+  if (!local?.script || !scriptId || local.script.id !== scriptId) return false;
+  if (!sceneId) return true;
+  return local.scenes.some((scene) => scene.id === sceneId);
+}
+
 export async function getScriptSetup(scriptId?: string, sceneId?: string): Promise<ScriptSetup> {
   const local = getLocalScriptSetup(scriptId, sceneId);
   if (
@@ -330,6 +340,10 @@ export async function getScriptSetup(scriptId?: string, sceneId?: string): Promi
     (!scriptId || local.script?.id === scriptId || scriptId === getDemoScriptSetup().script?.id)
   ) {
     if (local.lines.length > 0) return local;
+    // Escena local existente sin líneas: conservar el libreto (no caer al demo).
+    if (localSetupMatchesRequest(local, scriptId, sceneId)) {
+      return local;
+    }
   }
 
   try {
@@ -344,10 +358,9 @@ export async function getScriptSetup(scriptId?: string, sceneId?: string): Promi
       return local ?? { script: null, scenes: [], scene: null, characters: [], lines: [] };
 
     if (script.id.startsWith("local-") || script.id === getDemoScriptSetup().script?.id) {
-      return (
-        getLocalScriptSetup(script.id, sceneId) ??
-        local ?? { script, scenes: [], scene: null, characters: [], lines: [] }
-      );
+      const resolved = getLocalScriptSetup(script.id, sceneId) ??
+        local ?? { script, scenes: [], scene: null, characters: [], lines: [] };
+      return resolved;
     }
 
     const [scenes, characters] = await Promise.all([
@@ -366,10 +379,21 @@ export async function getScriptSetup(scriptId?: string, sceneId?: string): Promi
         lines,
       };
     }
+    // Escena remota existente sin líneas: devolverla vacía en lugar del demo.
+    if (scriptId && script.id === scriptId && scene && (!sceneId || scene.id === sceneId)) {
+      return {
+        script,
+        scenes: sortedScenes,
+        scene,
+        characters: sortByOrder(characters),
+        lines: [],
+      };
+    }
   } catch {
     // fall through
   }
 
+  if (localSetupMatchesRequest(local, scriptId, sceneId)) return local;
   return local ?? getDemoScriptSetup();
 }
 

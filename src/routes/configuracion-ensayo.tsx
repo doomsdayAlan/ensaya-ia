@@ -523,6 +523,8 @@ function ConfigEnsayo() {
 
   const selectedCharacter =
     setup?.characters?.find((character) => character?.id === selectedCharacterId) ?? null;
+  const sceneHasNoLines =
+    !setupLoading && Boolean(setup?.script && setup?.scene) && (setup?.lines?.length ?? 0) === 0;
 
   return (
     <AppShell>
@@ -545,7 +547,9 @@ function ConfigEnsayo() {
           </button>
           <button
             onClick={() => startRehearsal.mutate()}
-            disabled={startRehearsal.isPending || setupLoading || !selectedCharacterId}
+            disabled={
+              startRehearsal.isPending || setupLoading || !selectedCharacterId || sceneHasNoLines
+            }
             className="inline-flex items-center gap-2 bg-primary-gradient text-primary-foreground rounded-lg px-5 py-2 text-sm font-medium shadow-glow disabled:opacity-60"
           >
             <Play className="w-4 h-4 fill-current" />{" "}
@@ -592,7 +596,7 @@ function ConfigEnsayo() {
               />
               <SelectField
                 label="Escena"
-                value={setup?.scene?.id ?? ""}
+                value={selectedSceneId || setup?.scene?.id || ""}
                 loading={setupLoading}
                 options={(setup?.scenes || []).filter(Boolean).map((scene) => ({
                   value: scene.id,
@@ -602,6 +606,10 @@ function ConfigEnsayo() {
                 onChange={setSelectedSceneId}
               />
             </div>
+
+            {sceneHasNoLines ? (
+              <p className="mt-3 text-[11px] text-muted-foreground">Esta escena no tiene líneas</p>
+            ) : null}
 
             {setup?.scene?.description &&
               !setup.scene.description.startsWith("Escena creada al importar") && (

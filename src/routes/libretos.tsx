@@ -13,11 +13,6 @@ import {
   Copy,
   Trash2,
   ChevronRight,
-  Drama,
-  Crown,
-  Feather,
-  BookOpen,
-  Theater,
   Upload,
   Save,
   X,
@@ -137,15 +132,6 @@ const TABS = ["Todos", "Mis libretos", "Favoritos", "Papelera"] as const;
 type Tab = (typeof TABS)[number];
 type SortMode = "recent" | "title" | "author";
 
-function getScriptIcon(script: Pick<ScriptRecord, "title" | "genre"> | null) {
-  const text = `${script?.title ?? ""} ${script?.genre ?? ""}`.toLowerCase();
-  if (text.includes("hamlet")) return Crown;
-  if (text.includes("bernarda")) return Theater;
-  if (text.includes("godot")) return BookOpen;
-  if (text.includes("ernesto")) return Feather;
-  return Drama;
-}
-
 function Libretos() {
   const queryClient = useQueryClient();
   const nav = useNavigate();
@@ -246,7 +232,6 @@ function Libretos() {
     selectedScript && currentUserId && selectedScript.user_id === currentUserId,
   );
   const isTrash = Boolean(selectedScript?.deleted_at);
-  const DetailIcon = getScriptIcon(selectedScript);
 
   useEffect(() => {
     if (!pasteOpen && !reviewOpen) return;
@@ -946,8 +931,12 @@ function Libretos() {
         <aside className="bg-card border border-border/60 rounded-xl p-5 h-fit sticky top-6">
           {selectedScript ? (
             <>
-              <div className="aspect-[4/3] rounded-lg bg-stage border border-border mb-4 grid place-items-center">
-                <DetailIcon className="w-16 h-16 text-primary/60" strokeWidth={0.8} />
+              <div className="aspect-[4/3] w-full rounded-lg bg-stage border border-border mb-4 overflow-hidden">
+                <img
+                  src="/mascaras-teatrales.png"
+                  alt="Máscaras teatrales de comedia y tragedia"
+                  className="size-full object-contain object-center"
+                />
               </div>
 
               {!editing || isTrash ? (
@@ -1165,8 +1154,6 @@ function ScriptCard({
   onRestore: () => void;
   onHardDelete: () => void;
 }) {
-  const Icon = getScriptIcon(script);
-
   return (
     <div
       onClick={onSelect}
@@ -1174,8 +1161,8 @@ function ScriptCard({
         active ? "border-2 border-primary" : "border-border/60 hover:border-primary/30"
       } ${compact ? "space-y-3" : "flex items-center gap-4"}`}
     >
-      <div className="w-14 h-14 rounded-lg bg-stage border border-border grid place-items-center text-primary shrink-0">
-        <Icon className="w-6 h-6" />
+      <div className="w-14 h-14 rounded-lg bg-stage border border-border grid place-items-center shrink-0 overflow-hidden">
+        <img src="/icono-mascaras.png" alt="" className="size-full object-contain p-1.5" />
       </div>
       <div className="flex-1 min-w-0">
         <div className="flex items-center gap-2">

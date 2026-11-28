@@ -25,10 +25,10 @@ function NavLinks({ path }: { path: string }) {
             className={`flex items-center justify-center rounded-full text-sm transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               active
                 ? "w-full gap-2 bg-sidebar-active px-3 py-2 text-accent-foreground"
-                : "size-10 text-muted-foreground hover:bg-accent"
+                : "size-[50px] text-muted-foreground hover:bg-accent"
             }`}
           >
-            <Icon className="size-4 shrink-0" />
+            <Icon className={`shrink-0 ${active ? "size-[21px]" : "size-[27px]"}`} />
             {active ? (
               <span className="truncate">{label}</span>
             ) : (

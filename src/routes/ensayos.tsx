@@ -2,17 +2,13 @@ import { useQuery } from "@tanstack/react-query";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { AppShell } from "@/components/AppShell";
 import { TopBar } from "@/components/TopBar";
-import { Drama, Crown, Play } from "lucide-react";
+import { Play } from "lucide-react";
 import { formatRelativeDate, formatScore } from "@/lib/rehearsal-data";
 import { loadRecentRehearsalsSafe, loadReportFromHistoryId } from "@/lib/rehearsal-runtime";
 
 export const Route = createFileRoute("/ensayos")({
   component: Ensayos,
 });
-
-function getIcon(title: string) {
-  return title.toLowerCase().includes("hamlet") ? Crown : Drama;
-}
 
 function Ensayos() {
   const {
@@ -49,15 +45,14 @@ function Ensayos() {
         )}
         {rehearsals.map((rehearsal) => {
           const title = rehearsal.script?.title ?? "Ensayo sin libreto";
-          const Icon = getIcon(title);
 
           return (
             <div
               key={rehearsal.id}
               className="flex items-center gap-4 bg-card border border-border/60 rounded-xl p-4 hover:border-primary/30 transition"
             >
-              <div className="w-12 h-12 rounded-lg bg-stage border border-border grid place-items-center text-primary">
-                <Icon className="w-5 h-5" />
+              <div className="w-12 h-12 rounded-lg bg-stage border border-border grid place-items-center overflow-hidden">
+                <img src="/icono-mascaras.png" alt="" className="size-full object-contain p-1" />
               </div>
               <div className="flex-1">
                 <div className="font-medium">{title}</div>

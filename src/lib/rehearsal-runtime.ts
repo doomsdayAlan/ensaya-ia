@@ -7,6 +7,7 @@ import {
 } from "@/lib/demo-script";
 import { canUseBrowserStorage, readJson, removeKey, withTimeout, writeJson } from "@/lib/browser";
 import { getLocalAuthUser } from "@/lib/local-auth";
+import { getLocalScriptSetup } from "@/lib/local-library";
 import { LEGACY_STORAGE } from "@/lib/legacy-migration";
 import { consolidateScriptLines } from "@/lib/consolidate-script-lines";
 import { compactHistoryDetail } from "@/lib/history-detail";
@@ -323,6 +324,16 @@ export async function loadScriptsSafe(): Promise<ScriptRecord[]> {
   return [getDemoScriptSetup().script!];
 }
 
+function setupMatchesRequest(
+  setup: ScriptSetup | null | undefined,
+  scriptId?: string,
+  sceneId?: string,
+): setup is ScriptSetup {
+  if (!setup?.script || !scriptId || setup.script.id !== scriptId) return false;
+  if (!sceneId) return true;
+  return setup.scenes.some((scene) => scene.id === sceneId) || setup.scene?.id === sceneId;
+}
+
 export async function loadScriptSetupSafe(
   scriptId?: string,
   sceneId?: string,
@@ -335,8 +346,22 @@ export async function loadScriptSetupSafe(
         lines: consolidateScriptLines(setup.lines),
       };
     }
+    // Escena elegida de un libreto local/remoto sin líneas: no sustituir por el demo.
+    if (setupMatchesRequest(setup, scriptId, sceneId)) {
+      return {
+        ...setup,
+        lines: consolidateScriptLines(setup.lines ?? []),
+      };
+    }
   } catch {
     // Escena del balcon empaquetada para la demo.
+  }
+  const local = scriptId ? getLocalScriptSetup(scriptId, sceneId) : null;
+  if (setupMatchesRequest(local, scriptId, sceneId)) {
+    return {
+      ...local,
+      lines: consolidateScriptLines(local.lines ?? []),
+    };
   }
   return getDemoScriptSetup();
 }

@@ -1,4 +1,3 @@
-import { Drama } from "lucide-react";
 import { APP_NAME } from "@/lib/brand";
 
 export function AppLogo({ size = 200 }: { size?: number }) {
@@ -12,10 +11,14 @@ export function AppLogo({ size = 200 }: { size?: number }) {
       aria-label={APP_NAME}
     >
       <div
-        className="grid place-items-center rounded-full border border-primary/40 bg-primary/10 text-primary"
+        className="overflow-hidden rounded-full border border-primary/40 bg-primary/10"
         style={{ width: icon * 1.6, height: icon * 1.6 }}
       >
-        <Drama style={{ width: icon, height: icon }} strokeWidth={1.2} />
+        <img
+          src="/mascaras-teatrales.png"
+          alt=""
+          className="size-full object-contain object-center"
+        />
       </div>
       <span
         className="font-display tracking-[0.08em] text-brand uppercase text-center leading-none"

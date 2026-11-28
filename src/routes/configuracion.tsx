@@ -178,16 +178,6 @@ function Configuracion() {
         </div>
       )}
 
-      <section className="mb-5">
-        <SettingCard
-          icon={Monitor}
-          title="Según el sistema"
-          desc="Usa claro u oscuro según la configuración del dispositivo. Si lo apagas, el botón de la barra superior fija el tema."
-          enabled={themePreference === "system"}
-          onToggle={(enabled) => setTheme(enabled ? "system" : resolved)}
-        />
-      </section>
-
       {profile && (
         <div className="grid lg:grid-cols-[1.1fr_0.9fr] gap-5">
           <section className="bg-card border border-border/60 rounded-xl p-5">
@@ -252,6 +242,13 @@ function Configuracion() {
           </section>
 
           <section className="grid gap-4">
+            <SettingCard
+              icon={Monitor}
+              title="Según el sistema"
+              desc="Usa claro u oscuro según la configuración del dispositivo. Si lo apagas, el botón de la barra superior fija el tema."
+              enabled={themePreference === "system"}
+              onToggle={(enabled) => setTheme(enabled ? "system" : resolved)}
+            />
             <div className="bg-card border border-border/60 rounded-xl p-5">
               <div className="flex items-start gap-3">
                 <div className="w-11 h-11 rounded-full border border-primary/30 bg-primary/5 grid place-items-center text-primary">

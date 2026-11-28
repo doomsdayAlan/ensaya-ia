@@ -256,11 +256,6 @@ function Finalizado() {
                       style={{ width: `${score.value}%` }}
                     />
                   </div>
-                  {score.label === "Expresion" ? (
-                    <p className="mt-1 text-[10px] text-muted-foreground">
-                      Esta barra no analiza el audio.
-                    </p>
-                  ) : null}
                 </div>
               ))}
             </div>
