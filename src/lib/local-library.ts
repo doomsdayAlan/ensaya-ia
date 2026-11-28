@@ -438,23 +438,6 @@ Escribe aquí tu primera línea.
 Compañero:
 Aquí responde el otro personaje.`;
 
-export function createBlankLocalScript(userId: string, title = "Nuevo libreto") {
-  const script = saveImportedLocalScript(
-    {
-      title,
-      genre: "Original",
-      description: "Libreto creado en este dispositivo.",
-      rawText: STARTER_DIALOGUE,
-    },
-    userId,
-    [
-      { characterName: "Actor", text: "Escribe aquí tu primera línea." },
-      { characterName: "Compañero", text: "Aquí responde el otro personaje." },
-    ],
-  );
-  return patchLocalScript(script.id, userId, { source_type: "created", genre: "Original" });
-}
-
 export function dialogueFromSetup(scriptId: string) {
   const setup = getLocalScriptSetup(scriptId);
   if (!setup?.lines.length) return STARTER_DIALOGUE;

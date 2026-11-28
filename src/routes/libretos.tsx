@@ -18,7 +18,6 @@ import {
   X,
   RotateCcw,
   CheckCircle2,
-  Plus,
 } from "lucide-react";
 import { AppShell } from "@/components/AppShell";
 import {
@@ -64,7 +63,6 @@ import {
   toggleScriptFavorite,
   updateScript,
   updateScriptDialogue,
-  createBlankScript,
   type ScriptImportDraft,
   type ScriptRecord,
   type ScriptSetup,
@@ -136,7 +134,6 @@ function Libretos() {
   const queryClient = useQueryClient();
   const nav = useNavigate();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const keepEditingRef = useRef(false);
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState<Tab>("Todos");
   const [sortMode, setSortMode] = useState<SortMode>("recent");
@@ -254,12 +251,7 @@ function Libretos() {
       description: selectedScript.description ?? "",
       dialogue: dialogueFromSetup(selectedScript.id),
     });
-    if (keepEditingRef.current) {
-      keepEditingRef.current = false;
-      setEditing(true);
-    } else {
-      setEditing(false);
-    }
+    setEditing(false);
     setShowCharacters(false);
   }, [selectedScript]);
 
@@ -283,24 +275,6 @@ function Libretos() {
     },
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "No se pudo importar el libreto"),
-  });
-
-  const createMutation = useMutation({
-    mutationFn: () => createBlankScript("Nuevo libreto"),
-    onSuccess: (script) => {
-      keepEditingRef.current = true;
-      queryClient.setQueryData(["scripts", "with-trash"], (current: ScriptRecord[] | undefined) => {
-        if (!current) return [script];
-        return [script, ...current.filter((item) => item.id !== script.id)];
-      });
-      refreshScripts();
-      setSelectedId(script.id);
-      setActiveTab("Mis libretos");
-      setEditing(true);
-      toast.success("Libreto creado. Edita el título y las líneas.");
-    },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "No se pudo crear el libreto"),
   });
 
   const updateMutation = useMutation({
@@ -670,20 +644,12 @@ function Libretos() {
           </div>
           <button
             type="button"
-            onClick={() => createMutation.mutate()}
-            disabled={createMutation.isPending}
-            className="inline-flex items-center gap-2 border border-primary/40 text-primary bg-surface rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-60"
-          >
-            <Plus className="w-4 h-4" />
-            {createMutation.isPending ? "Creando..." : "Nuevo libreto"}
-          </button>
-          <button
-            type="button"
             onClick={openPasteImporter}
             disabled={importMutation.isPending || pipelineBusy || confirmingImport}
+            title="Pega el texto completo del libreto; la app detecta personajes y líneas"
             className="inline-flex items-center gap-2 border border-border/70 text-foreground bg-surface rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-60"
           >
-            Pegar texto
+            Pegar libreto
           </button>
           <button
             type="button"

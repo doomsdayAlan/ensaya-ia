@@ -10,7 +10,6 @@ import {
 import {
   addLocalCharacter,
   applyPrivacyToOwnedScripts,
-  createBlankLocalScript,
   getLocalScriptDetails,
   getLocalScriptSetup,
   listLocalScripts,
@@ -713,12 +712,6 @@ export async function importScriptFromText(
       segmentedGroups ?? undefined,
     );
   }
-}
-
-export async function createBlankScript(title = "Nuevo libreto") {
-  const user = await getCurrentUser();
-  if (!user) throw new Error("Inicia sesión para crear libretos.");
-  return createBlankLocalScript(user.id, title);
 }
 
 export async function updateScriptDialogue(scriptId: string, rawText: string) {
