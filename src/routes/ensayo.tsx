@@ -641,9 +641,16 @@ function Ensayo() {
       if (note.spoken) spokenByLineId[note.lineId] = note.spoken;
     }
     const plannedUserLines = userLinesTotal || Math.max(1, userLinesCompleted);
+    const cueByLineId: Record<string, string | null | undefined> = {};
+    for (const line of lines) {
+      if (line.character_id && humanCharacterIds.has(line.character_id)) {
+        cueByLineId[line.id] = line.cue ?? "";
+      }
+    }
+    // Solo tomas humanas (startTake en turno del actor); las líneas de otros no se analizan.
     let rhythmV2 = isLectura
       ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
-      : scoreRhythmLocal({ takes: sessionTakes, spokenByLineId });
+      : scoreRhythmLocal({ takes: sessionTakes, spokenByLineId, cueByLineId });
     let projectionV2 = isLectura
       ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
       : scoreProjectionLocal({

@@ -48,15 +48,25 @@ function countWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
+/** Acotaciones que justifican silencios internos (no se castigan en Ritmo). */
+export function hasPauseDirection(cue: string | null | undefined): boolean {
+  if (!cue?.trim()) return false;
+  return /\b(pausas?|silencios?|dudas?|suspir\w*|calla\w*|espera\w*|respir\w*|queda\s+en\s+silencio)\b/i.test(
+    cue,
+  );
+}
+
 /**
  * Ritmo: duración del parlamento y cadencia.
- * Sin pauta de dirección, usa banda estimada por palabras (120 ppm ±40 %, tolerancia 50 % de la duración esperada).
+ * Banda sin castigo: 90–170 palabras/min; líneas cortas (1–3 palabras): 0,4–3 s.
  */
 export function scoreRhythmLocal(input: {
   takes: TakeAnalysis[];
   spokenByLineId?: Record<string, string | null | undefined>;
+  /** Acotaciones / cues por lineId (solo líneas del actor). */
+  cueByLineId?: Record<string, string | null | undefined>;
 }): LocalMetricResult {
-  const { takes, spokenByLineId = {} } = input;
+  const { takes, spokenByLineId = {}, cueByLineId = {} } = input;
   if (!takes.length) {
     return { value: null, status: "sin_audio", motivo: "no hay tomas analizadas", details: [] };
   }
@@ -69,35 +79,67 @@ export function scoreRhythmLocal(input: {
     const voz = tiempoConVozMs(take);
     const spoken = spokenByLineId[take.lineId] ?? "";
     const palabras = countWords(spoken);
-    const ppm = dur != null ? palabrasPorMinuto(palabras, dur) : null;
+    const cue = cueByLineId[take.lineId] ?? "";
+    const pauseCue = hasPauseDirection(cue);
+    // Con acotación de pausa, la medida de ritmo usa solo el tiempo con voz.
+    const measuredMs = pauseCue && voz > 0 ? voz : dur;
+    const ppm = measuredMs != null ? palabrasPorMinuto(palabras, measuredMs) : null;
 
-    if (dur == null || dur < 80) {
+    if (measuredMs == null || measuredMs < 80) {
       details.push({
         lineId: take.lineId,
         takeId: take.takeId,
         status: "sin_audio",
         duracionParlamentoMs: dur,
         tiempoConVozMs: voz,
+        demoraEntradaMs: take.demoraEntradaMs,
+        silenciosInternosMs: take.silenciosInternosMs,
+        palabrasPorMinuto: ppm,
+        pauseCue,
       });
       continue;
     }
 
-    // Pauta estimada: ~120 palabras/min → duración esperada.
-    const expectedMs = palabras > 0 ? (palabras / 120) * 60_000 : 4_000;
-    const L = expectedMs * 0.7;
-    const U = expectedMs * 1.4;
-    const T = Math.max(500, expectedMs * 0.5);
-    const value = scoreInBand(dur, L, U, T);
+    let L: number;
+    let U: number;
+    let expectedMs: number;
+    let pauta: string;
+
+    if (palabras >= 1 && palabras <= 3) {
+      // Líneas muy cortas: banda fija de duración.
+      L = 400;
+      U = 3_000;
+      expectedMs = (L + U) / 2;
+      pauta = "corta_0.4_3s";
+    } else if (palabras > 0) {
+      // Sin castigo entre 90 y 170 ppm → duración L = n/170 min, U = n/90 min.
+      L = (palabras / 170) * 60_000;
+      U = (palabras / 90) * 60_000;
+      expectedMs = (palabras / 120) * 60_000;
+      pauta = "banda_90_170_ppm";
+    } else {
+      L = 400;
+      U = 3_000;
+      expectedMs = (L + U) / 2;
+      pauta = "sin_palabras_estimada";
+    }
+
+    const T = Math.max(1_000, 0.6 * expectedMs);
+    const value = scoreInBand(measuredMs, L, U, T);
     scores.push(value);
     details.push({
       lineId: take.lineId,
       takeId: take.takeId,
       duracionParlamentoMs: dur,
       tiempoConVozMs: voz,
+      measuredMs,
       demoraEntradaMs: take.demoraEntradaMs,
       silenciosInternosMs: take.silenciosInternosMs,
+      palabras,
       palabrasPorMinuto: ppm,
-      pauta: "estimada_palabras",
+      pauseCue,
+      pauta,
+      bandaMs: { L: Math.round(L), U: Math.round(U), T: Math.round(T) },
       value,
     });
   }
@@ -115,7 +157,7 @@ export function scoreRhythmLocal(input: {
   return {
     value: avg,
     status: scores.length < takes.length ? "muestra_parcial" : "ok",
-    motivo: "pauta estimada por palabras (120 ppm)",
+    motivo: "pauta 90–170 ppm (cortas 0,4–3 s)",
     details,
   };
 }

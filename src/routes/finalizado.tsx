@@ -145,6 +145,11 @@ function Finalizado() {
       ? (report as { highlights: { id: string; event_time: string; note: string }[] }).highlights
       : [];
   const lineNotes = localReport?.lineNotes ?? [];
+  const rhythmDetailByLine = new Map<string, Record<string, unknown>>();
+  for (const row of localReport?.metricsV2?.rhythm?.details ?? []) {
+    const lineId = typeof row.lineId === "string" ? row.lineId : "";
+    if (lineId) rhythmDetailByLine.set(lineId, row);
+  }
   const errorNotes = lineNotes.filter(
     (note) =>
       note.skipped ||
@@ -152,6 +157,24 @@ function Finalizado() {
       note.unreached ||
       (typeof note.score === "number" && note.score < 0.7),
   );
+
+  function formatRhythmDetail(row: Record<string, unknown> | undefined) {
+    if (!row) return null;
+    const dur =
+      typeof row.duracionParlamentoMs === "number"
+        ? `${(row.duracionParlamentoMs / 1000).toFixed(1)} s`
+        : "—";
+    const ppm =
+      typeof row.palabrasPorMinuto === "number" ? `${Math.round(row.palabrasPorMinuto)} ppm` : "—";
+    const demora =
+      typeof row.demoraEntradaMs === "number" ? `${Math.round(row.demoraEntradaMs)} ms` : "—";
+    const silencios = Array.isArray(row.silenciosInternosMs)
+      ? row.silenciosInternosMs.length === 0
+        ? "ninguno"
+        : (row.silenciosInternosMs as number[]).map((ms) => `${Math.round(ms)} ms`).join(", ")
+      : "—";
+    return `Ritmo · duración ${dur} · ${ppm} · demora ${demora} · silencios ${silencios}`;
+  }
   const sceneDone = total > 0 && completed >= total;
 
   return (
@@ -432,6 +455,12 @@ function Finalizado() {
                   <p className="text-foreground/90">{note.text}</p>
                   {note.spoken ? (
                     <p className="text-xs text-muted-foreground mt-1">Dijiste: “{note.spoken}”</p>
+                  ) : null}
+                  {reviewPanel === "detail" ? (
+                    <p className="text-xs text-muted-foreground mt-1">
+                      {formatRhythmDetail(rhythmDetailByLine.get(note.lineId)) ??
+                        "Ritmo · sin toma analizada de esta línea"}
+                    </p>
                   ) : null}
                 </div>
               ))}
