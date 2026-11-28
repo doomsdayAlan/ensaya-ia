@@ -1,4 +1,4 @@
-/** Exportación de reportes de ensayo (PDF / CSV / JSON). */
+/** Exportación de reportes de ensayo (PDF / CSV). */
 
 import type { MetricBarView } from "@/lib/metrics-display";
 import type { LocalRehearsalReport } from "@/lib/rehearsal-runtime";
@@ -46,8 +46,14 @@ function downloadBlob(blob: Blob, filename: string) {
   const link = document.createElement("a");
   link.href = url;
   link.download = filename;
+  link.rel = "noopener";
+  link.style.display = "none";
+  document.body.appendChild(link);
   link.click();
-  URL.revokeObjectURL(url);
+  link.remove();
+  window.setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, 1000);
 }
 
 function escapeHtml(value: string) {
@@ -81,15 +87,6 @@ function detailMap(
     if (id) map.set(id, row);
   }
   return map;
-}
-
-export function exportReportJson(payload: unknown, sceneTitle: string, startedAt?: string) {
-  const name = `${reportExportBasename(sceneTitle, startedAt)}.json`;
-  const blob = new Blob([JSON.stringify(payload, null, 2)], {
-    type: "application/json;charset=utf-8",
-  });
-  downloadBlob(blob, name);
-  return name;
 }
 
 export function exportReportCsv(ctx: ExportReportContext) {
@@ -157,6 +154,17 @@ export function exportReportCsv(ctx: ExportReportContext) {
 }
 
 export function exportReportPdf(ctx: ExportReportContext) {
+  // Abrir la ventana en el mismo gesto del usuario, antes de armar el HTML.
+  const win = window.open("", "_blank", "width=900,height=700");
+  if (!win) {
+    throw new Error("El navegador bloqueó la ventana de impresión.");
+  }
+  try {
+    win.opener = null;
+  } catch {
+    /* ignore */
+  }
+
   const report = ctx.report;
   const basename = reportExportBasename(report.sceneTitle, report.startedAt);
   const rhythmByLine = detailMap(report.metricsV2?.rhythm?.details);
@@ -299,16 +307,6 @@ export function exportReportPdf(ctx: ExportReportContext) {
 </body>
 </html>`;
 
-  // Sin "noopener": window.open devolvería null y no podríamos escribir el HTML.
-  const win = window.open("", "_blank", "width=900,height=700");
-  if (!win) {
-    throw new Error("El navegador bloqueó la ventana de impresión.");
-  }
-  try {
-    win.opener = null;
-  } catch {
-    /* ignore */
-  }
   win.document.open();
   win.document.write(html);
   win.document.close();

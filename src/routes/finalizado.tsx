@@ -31,12 +31,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { formatDuration, getPerfilUsuario } from "@/lib/rehearsal-data";
 import { feedbackNotesOriginLine } from "@/lib/ai/feedback-label";
-import {
-  exportReportCsv,
-  exportReportJson,
-  exportReportPdf,
-  type ExportReportContext,
-} from "@/lib/export-report";
+import { exportReportCsv, exportReportPdf, type ExportReportContext } from "@/lib/export-report";
 import {
   loadLocalReport,
   loadRecentRehearsalsSafe,
@@ -190,22 +185,72 @@ function Finalizado() {
   }
   const sceneDone = total > 0 && completed >= total;
 
-  function buildExportContext(): ExportReportContext {
-    if (!localReport) {
-      throw new Error("No hay reporte local para exportar.");
+  function resolveExportReport(): LocalRehearsalReport | null {
+    if (localReport) return localReport;
+    if (historyId) {
+      const fromHistory = loadReportFromHistoryId(historyId);
+      if (fromHistory) {
+        setLocalReport(fromHistory);
+        return fromHistory;
+      }
     }
+    const fromSession = loadLocalReport();
+    if (fromSession) {
+      setLocalReport(fromSession);
+      return fromSession;
+    }
+    return null;
+  }
+
+  function buildExportContext(report: LocalRehearsalReport): ExportReportContext {
     return {
-      report: localReport,
-      metricBars,
-      completed,
-      total,
-      repeated,
-      skipped,
-      characterName: characterName ?? localReport.characterName,
-      modeLabel: modeLabel(mode),
-      difficultyLabel: difficultyLabel(difficulty),
-      dateLabel: formatDate(startedAt),
+      report,
+      metricBars: buildMetricBars({
+        mode: report.mode || mode,
+        memorization: report.memorization,
+        clarity: report.clarity,
+        expression: report.expression,
+        rhythm: report.rhythm,
+        projection: report.projection,
+        metricsV2: report.metricsV2 ?? null,
+      }),
+      completed: report.completedLines,
+      total: report.totalLines || report.completedLines || 1,
+      repeated: report.repeatedLines,
+      skipped: report.skippedLines,
+      characterName: characterName ?? report.characterName,
+      modeLabel: modeLabel(report.mode || mode),
+      difficultyLabel: difficultyLabel(report.aiDifficulty ?? difficulty),
+      dateLabel: formatDate(report.startedAt || startedAt),
     };
+  }
+
+  function handleExportPdf() {
+    const report = resolveExportReport();
+    if (!report) {
+      toast.error("No hay reporte local para exportar a PDF.");
+      return;
+    }
+    try {
+      exportReportPdf(buildExportContext(report));
+      toast.success("Vista de impresión abierta");
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No se pudo abrir el PDF.");
+    }
+  }
+
+  function handleExportCsv() {
+    const report = resolveExportReport();
+    if (!report) {
+      toast.error("No hay reporte local para exportar a CSV.");
+      return;
+    }
+    try {
+      exportReportCsv(buildExportContext(report));
+      toast.success("CSV descargado");
+    } catch {
+      toast.error("No se pudo exportar el CSV.");
+    }
   }
 
   return (
@@ -519,57 +564,8 @@ function Finalizado() {
               </button>
             </DropdownMenuTrigger>
             <DropdownMenuContent align="end">
-              <DropdownMenuItem
-                onSelect={() => {
-                  if (!localReport) {
-                    toast.error("No hay reporte local para exportar a PDF.");
-                    return;
-                  }
-                  try {
-                    exportReportPdf(buildExportContext());
-                    toast.success("Vista de impresión abierta");
-                  } catch (error) {
-                    toast.error(
-                      error instanceof Error ? error.message : "No se pudo abrir el PDF.",
-                    );
-                  }
-                }}
-              >
-                PDF
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => {
-                  if (!localReport) {
-                    toast.error("No hay reporte local para exportar a CSV.");
-                    return;
-                  }
-                  try {
-                    exportReportCsv(buildExportContext());
-                    toast.success("CSV descargado");
-                  } catch {
-                    toast.error("No se pudo exportar el CSV.");
-                  }
-                }}
-              >
-                CSV
-              </DropdownMenuItem>
-              <DropdownMenuItem
-                onSelect={() => {
-                  const payload = localReport ?? report;
-                  if (!payload) {
-                    toast.error("No hay reporte para exportar.");
-                    return;
-                  }
-                  try {
-                    exportReportJson(payload, sceneTitle, startedAt);
-                    toast.success("Reporte descargado");
-                  } catch {
-                    toast.error("No se pudo exportar el JSON.");
-                  }
-                }}
-              >
-                JSON
-              </DropdownMenuItem>
+              <DropdownMenuItem onClick={handleExportPdf}>PDF</DropdownMenuItem>
+              <DropdownMenuItem onClick={handleExportCsv}>CSV</DropdownMenuItem>
             </DropdownMenuContent>
           </DropdownMenu>
           <Link
