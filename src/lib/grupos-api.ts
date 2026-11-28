@@ -527,6 +527,8 @@ export async function saveGrabacionGrupo(input: {
   characterName: string;
   blob: Blob;
   durationSec?: number | null;
+  takeId?: string | null;
+  sessionId?: string | null;
 }): Promise<GrupoGrabacionMeta> {
   const userId = await getCurrentUserId();
   if (!userId) throw new Error("Debes iniciar sesión para guardar la grabación.");
@@ -544,6 +546,8 @@ export async function saveGrabacionGrupo(input: {
     mimeType: input.blob.type || "audio/webm",
     blob: input.blob,
     durationSec: input.durationSec ?? null,
+    takeId: input.takeId ?? null,
+    sessionId: input.sessionId ?? null,
   });
   return toGrabacionMeta(row);
 }

@@ -8,6 +8,22 @@ const STORE = "grabaciones";
 /** v2: clave unica por grupo+script+linea+usuario; indice sceneId. */
 const DB_VERSION = 2;
 
+export type StoredTakeAnalysisJson = {
+  takeId: string;
+  durationMs: number;
+  demoraEntradaMs: number | null;
+  silenciosInternosMs: number[];
+  finParlamentoMs: number | null;
+  segmentos: Array<{ id: string; inicioMs: number; finMs: number; uncertain?: boolean }>;
+  nivelMedianaDbfs: number | null;
+  fondoDbfs: number | null;
+  saturacionSevera: boolean;
+  fraccionCercaMaximo: number;
+  incidencias: string[];
+  turnOpenedAtMs: number | null;
+  turnClosedAtMs: number | null;
+};
+
 export type StoredGrupoGrabacion = {
   id: string;
   grupoId: string;
@@ -22,6 +38,10 @@ export type StoredGrupoGrabacion = {
   blob: Blob;
   createdAt: string;
   durationSec: number | null;
+  /** Identificador único del intento de grabación (métricas v2). */
+  takeId?: string | null;
+  sessionId?: string | null;
+  analysis?: StoredTakeAnalysisJson | null;
 };
 
 function openDb(): Promise<IDBDatabase> {
@@ -101,6 +121,9 @@ export async function upsertGrupoGrabacion(
       blob: input.blob,
       createdAt: input.createdAt ?? new Date().toISOString(),
       durationSec: input.durationSec,
+      takeId: input.takeId ?? existing?.takeId ?? null,
+      sessionId: input.sessionId ?? existing?.sessionId ?? null,
+      analysis: input.analysis ?? existing?.analysis ?? null,
     };
     try {
       await requestToPromise(store.put(row));
@@ -117,6 +140,35 @@ export async function upsertGrupoGrabacion(
       throw error;
     }
     return row;
+  } finally {
+    db.close();
+  }
+}
+
+/** Actualiza solo el análisis de una toma ya guardada (no bloquea el ensayo). */
+export async function patchGrabacionAnalysis(input: {
+  grupoId: string;
+  scriptId: string;
+  lineId: string;
+  userId: string;
+  takeId: string;
+  analysis: StoredTakeAnalysisJson;
+}): Promise<void> {
+  const db = await openDb();
+  try {
+    const tx = db.transaction(STORE, "readwrite");
+    const store = tx.objectStore(STORE);
+    const index = store.index("takeKey");
+    const existing = await requestToPromise<StoredGrupoGrabacion | undefined>(
+      index.get([input.grupoId, input.scriptId, input.lineId, input.userId]),
+    );
+    if (!existing) return;
+    const row: StoredGrupoGrabacion = {
+      ...existing,
+      takeId: input.takeId,
+      analysis: input.analysis,
+    };
+    await requestToPromise(store.put(row));
   } finally {
     db.close();
   }

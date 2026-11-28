@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/alert-dialog";
 import { TopBar } from "@/components/TopBar";
 import {
+  getCurrentUserId,
   getPerfilUsuario,
   updateRehearsalSession,
   type ScriptLineWithCharacter,
@@ -71,6 +72,9 @@ import {
   INDIVIDUAL_TAKE_GROUP,
   saveGrabacionGrupo,
 } from "@/lib/grupos-api";
+import { analyzeTakeBlob, createTakeId } from "@/lib/audio/analyze-take";
+import { registerAnalyzedTake } from "@/lib/audio/take-registry";
+import { patchGrabacionAnalysis } from "@/lib/grupo-recordings";
 import { desktopNotice, isOfflineMode, sessionSuccess } from "@/lib/session-prefs";
 
 export const Route = createFileRoute("/ensayo")({
@@ -150,6 +154,10 @@ function Ensayo() {
   const chunksRef = useRef<Blob[]>([]);
   const lastTakeBlobRef = useRef<Blob | null>(null);
   const takeStartedAtRef = useRef<number>(0);
+  const takeIdRef = useRef<string | null>(null);
+  const takeLineIdRef = useRef<string | null>(null);
+  const turnOpenedAtMsRef = useRef<number | null>(null);
+  const takeTrackRef = useRef<MediaStreamTrack | null>(null);
   const takeBlockRef = useRef<string | null>(null);
   const [lastTakeUrl, setLastTakeUrl] = useState<string | null>(null);
   const [groupAudioUrls, setGroupAudioUrls] = useState<Record<string, string>>({});
@@ -284,15 +292,21 @@ function Ensayo() {
       recorder.stop();
     });
 
-  const startTake = async () => {
+  const startTake = async (lineId?: string | null) => {
     stopTake();
     lastTakeBlobRef.current = null;
+    takeTrackRef.current = null;
+    const resolvedLineId = lineId || currentLine?.id || "line";
+    takeLineIdRef.current = resolvedLineId;
+    takeIdRef.current = createTakeId(resolvedLineId);
+    turnOpenedAtMsRef.current = performance.now();
     if (!navigator.mediaDevices?.getUserMedia) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
       const recorder = new MediaRecorder(stream);
       chunksRef.current = [];
       takeStartedAtRef.current = Date.now();
+      takeTrackRef.current = stream.getAudioTracks()[0] ?? null;
       recorder.ondataavailable = (event) => {
         if (event.data.size) chunksRef.current.push(event.data);
       };
@@ -387,6 +401,63 @@ function Ensayo() {
     };
   }, [isGrupoMode, activeConfig?.scriptId, latest?.script_id, grupoId]);
 
+  const scheduleTakeAnalysis = (input: {
+    lineId: string;
+    blob: Blob;
+    grupoId: string;
+    scriptId: string;
+    takeId: string;
+    track: MediaStreamTrack | null;
+    turnOpenedAtMs: number | null;
+    turnClosedAtMs: number;
+    sessionId: string | null;
+  }) => {
+    // Fuera del camino crítico: no await aquí para no retrasar el avance.
+    void (async () => {
+      try {
+        const analyzed = await analyzeTakeBlob({
+          takeId: input.takeId,
+          lineId: input.lineId,
+          blob: input.blob,
+          track: input.track,
+          turnOpenedAtMs: input.turnOpenedAtMs,
+          turnClosedAtMs: input.turnClosedAtMs,
+        });
+        registerAnalyzedTake({
+          analyzed,
+          sourceBlob: input.blob,
+          sessionId: input.sessionId,
+        });
+        const userId = await getCurrentUserId();
+        if (!userId) return;
+        await patchGrabacionAnalysis({
+          grupoId: input.grupoId,
+          scriptId: input.scriptId,
+          lineId: input.lineId,
+          userId,
+          takeId: input.takeId,
+          analysis: {
+            takeId: analyzed.analysis.takeId,
+            durationMs: analyzed.analysis.durationMs,
+            demoraEntradaMs: analyzed.analysis.demoraEntradaMs,
+            silenciosInternosMs: analyzed.analysis.silenciosInternosMs,
+            finParlamentoMs: analyzed.analysis.finParlamentoMs,
+            segmentos: analyzed.analysis.segmentos,
+            nivelMedianaDbfs: analyzed.analysis.nivelMedianaDbfs,
+            fondoDbfs: analyzed.analysis.fondoDbfs,
+            saturacionSevera: analyzed.analysis.saturacionSevera,
+            fraccionCercaMaximo: analyzed.analysis.fraccionCercaMaximo,
+            incidencias: analyzed.analysis.incidencias,
+            turnOpenedAtMs: analyzed.analysis.turnOpenedAtMs,
+            turnClosedAtMs: analyzed.analysis.turnClosedAtMs,
+          },
+        });
+      } catch {
+        // El ensayo no depende del análisis acústico.
+      }
+    })();
+  };
+
   const persistTake = async (line: ScriptLineWithCharacter, blob: Blob | null) => {
     if (!blob?.size || !line.id) return;
     const sid = activeConfig?.scriptId ?? setup?.script?.id ?? latest?.script_id;
@@ -400,6 +471,9 @@ function Ensayo() {
       }
     }
     if (!resolvedGrupoId) return;
+    const takeId = takeIdRef.current ?? createTakeId(line.id);
+    const turnClosedAtMs = performance.now();
+    const sessionId = activeConfig?.supabaseSessionId ?? activeConfig?.startedAt ?? null;
     try {
       const saved = await saveGrabacionGrupo({
         grupoId: resolvedGrupoId,
@@ -413,12 +487,25 @@ function Ensayo() {
         durationSec: takeStartedAtRef.current
           ? Math.max(0, (Date.now() - takeStartedAtRef.current) / 1000)
           : null,
+        takeId,
+        sessionId,
       });
       setGroupAudioUrls((prev) => {
         const next = { ...prev };
         if (prev[line.id]) URL.revokeObjectURL(prev[line.id]);
         next[line.id] = saved.audioUrl;
         return next;
+      });
+      scheduleTakeAnalysis({
+        lineId: line.id,
+        blob,
+        grupoId: resolvedGrupoId,
+        scriptId: sid,
+        takeId,
+        track: takeTrackRef.current,
+        turnOpenedAtMs: turnOpenedAtMsRef.current,
+        turnClosedAtMs,
+        sessionId,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -871,7 +958,7 @@ function Ensayo() {
           : `Turno de ${turnLabel}. Pasa el micrófono.`,
       );
       stopListen();
-      void startTake();
+      void startTake(currentLine?.id);
       accumulatedFinalRef.current = "";
       const generation = listenGenerationRef.current;
       const handle = listenForLine({
