@@ -17,13 +17,26 @@ import {
   FileEdit,
   Repeat,
   FileMusic,
+  ChevronDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { TopBar } from "@/components/TopBar";
 import { DirectorAvatar } from "@/components/DirectorAvatar";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { formatDuration, getPerfilUsuario } from "@/lib/rehearsal-data";
 import { feedbackNotesOriginLine } from "@/lib/ai/feedback-label";
+import {
+  exportReportCsv,
+  exportReportJson,
+  exportReportPdf,
+  type ExportReportContext,
+} from "@/lib/export-report";
 import {
   loadLocalReport,
   loadRecentRehearsalsSafe,
@@ -176,6 +189,24 @@ function Finalizado() {
     return `Ritmo · duración ${dur} · ${ppm} · demora ${demora} · silencios ${silencios}`;
   }
   const sceneDone = total > 0 && completed >= total;
+
+  function buildExportContext(): ExportReportContext {
+    if (!localReport) {
+      throw new Error("No hay reporte local para exportar.");
+    }
+    return {
+      report: localReport,
+      metricBars,
+      completed,
+      total,
+      repeated,
+      skipped,
+      characterName: characterName ?? localReport.characterName,
+      modeLabel: modeLabel(mode),
+      difficultyLabel: difficultyLabel(difficulty),
+      dateLabel: formatDate(startedAt),
+    };
+  }
 
   return (
     <AppShell>
@@ -477,28 +508,70 @@ function Finalizado() {
           <BarChart3 className="w-4 h-4" /> Ver reporte detallado
         </button>
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => {
-              const payload = localReport ?? report;
-              if (!payload) {
-                toast.error("No hay reporte para exportar.");
-                return;
-              }
-              const blob = new Blob([JSON.stringify(payload, null, 2)], {
-                type: "application/json",
-              });
-              const url = URL.createObjectURL(blob);
-              const link = document.createElement("a");
-              link.href = url;
-              link.download = "reporte-ensayo-ensaya-ia.json";
-              link.click();
-              URL.revokeObjectURL(url);
-              toast.success("Reporte descargado");
-            }}
-            className="inline-flex items-center gap-2 text-sm border border-border bg-surface rounded-lg px-4 py-2 hover:border-primary/40"
-          >
-            <Download className="w-4 h-4" /> Exportar reporte
-          </button>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                type="button"
+                className="inline-flex items-center gap-2 text-sm border border-border bg-surface rounded-lg px-4 py-2 hover:border-primary/40"
+              >
+                <Download className="w-4 h-4" /> Exportar reporte
+                <ChevronDown className="w-3.5 h-3.5 opacity-70" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                onSelect={() => {
+                  if (!localReport) {
+                    toast.error("No hay reporte local para exportar a PDF.");
+                    return;
+                  }
+                  try {
+                    exportReportPdf(buildExportContext());
+                    toast.success("Vista de impresión abierta");
+                  } catch (error) {
+                    toast.error(
+                      error instanceof Error ? error.message : "No se pudo abrir el PDF.",
+                    );
+                  }
+                }}
+              >
+                PDF
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  if (!localReport) {
+                    toast.error("No hay reporte local para exportar a CSV.");
+                    return;
+                  }
+                  try {
+                    exportReportCsv(buildExportContext());
+                    toast.success("CSV descargado");
+                  } catch {
+                    toast.error("No se pudo exportar el CSV.");
+                  }
+                }}
+              >
+                CSV
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onSelect={() => {
+                  const payload = localReport ?? report;
+                  if (!payload) {
+                    toast.error("No hay reporte para exportar.");
+                    return;
+                  }
+                  try {
+                    exportReportJson(payload, sceneTitle, startedAt);
+                    toast.success("Reporte descargado");
+                  } catch {
+                    toast.error("No se pudo exportar el JSON.");
+                  }
+                }}
+              >
+                JSON
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
           <Link
             to="/"
             className="inline-flex items-center gap-2 text-sm bg-primary-gradient text-primary-foreground rounded-lg px-5 py-2 font-medium shadow-glow"
