@@ -17,21 +17,14 @@ import {
   FileEdit,
   Repeat,
   FileMusic,
-  ChevronDown,
 } from "lucide-react";
 import { toast } from "sonner";
 import { AppShell } from "@/components/AppShell";
 import { TopBar } from "@/components/TopBar";
 import { DirectorAvatar } from "@/components/DirectorAvatar";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { formatDuration, getPerfilUsuario } from "@/lib/rehearsal-data";
 import { feedbackNotesOriginLine } from "@/lib/ai/feedback-label";
-import { exportReportCsv, exportReportPdf, type ExportReportContext } from "@/lib/export-report";
+import { exportReportPdf, type ExportReportContext } from "@/lib/export-report";
 import {
   loadLocalReport,
   loadRecentRehearsalsSafe,
@@ -233,23 +226,9 @@ function Finalizado() {
     }
     try {
       exportReportPdf(buildExportContext(report));
-      toast.success("Vista de impresión abierta");
+      toast.success("Diálogo de impresión abierto");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "No se pudo abrir el PDF.");
-    }
-  }
-
-  function handleExportCsv() {
-    const report = resolveExportReport();
-    if (!report) {
-      toast.error("No hay reporte local para exportar a CSV.");
-      return;
-    }
-    try {
-      exportReportCsv(buildExportContext(report));
-      toast.success("CSV descargado");
-    } catch {
-      toast.error("No se pudo exportar el CSV.");
     }
   }
 
@@ -553,21 +532,13 @@ function Finalizado() {
           <BarChart3 className="w-4 h-4" /> Ver reporte detallado
         </button>
         <div className="flex items-center gap-3">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                className="inline-flex items-center gap-2 text-sm border border-border bg-surface rounded-lg px-4 py-2 hover:border-primary/40"
-              >
-                <Download className="w-4 h-4" /> Exportar reporte
-                <ChevronDown className="w-3.5 h-3.5 opacity-70" />
-              </button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end">
-              <DropdownMenuItem onClick={handleExportPdf}>PDF</DropdownMenuItem>
-              <DropdownMenuItem onClick={handleExportCsv}>CSV</DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
+          <button
+            type="button"
+            onClick={handleExportPdf}
+            className="inline-flex items-center gap-2 text-sm border border-border bg-surface rounded-lg px-4 py-2 hover:border-primary/40"
+          >
+            <Download className="w-4 h-4" /> Exportar reporte
+          </button>
           <Link
             to="/"
             className="inline-flex items-center gap-2 text-sm bg-primary-gradient text-primary-foreground rounded-lg px-5 py-2 font-medium shadow-glow"

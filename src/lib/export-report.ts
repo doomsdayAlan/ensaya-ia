@@ -1,4 +1,4 @@
-/** Exportación de reportes de ensayo (PDF / CSV). */
+/** Exportación de reportes de ensayo a PDF (impresión del navegador). */
 
 import type { MetricBarView } from "@/lib/metrics-display";
 import type { LocalRehearsalReport } from "@/lib/rehearsal-runtime";
@@ -41,21 +41,6 @@ export function reportExportBasename(sceneTitle: string, startedAt?: string) {
   return `reporte-ensayo-${slugPart(sceneTitle)}-${dateStamp(startedAt)}`;
 }
 
-function downloadBlob(blob: Blob, filename: string) {
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = filename;
-  link.rel = "noopener";
-  link.style.display = "none";
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  window.setTimeout(() => {
-    URL.revokeObjectURL(url);
-  }, 1000);
-}
-
 function escapeHtml(value: string) {
   return value
     .replace(/&/g, "&amp;")
@@ -72,12 +57,6 @@ function lineState(note: NonNullable<LocalRehearsalReport["lineNotes"]>[number])
   return "Aceptada";
 }
 
-function csvEscape(value: string | number | null | undefined) {
-  const raw = value == null ? "" : String(value);
-  if (/[",\n\r]/.test(raw)) return `"${raw.replace(/"/g, '""')}"`;
-  return raw;
-}
-
 function detailMap(
   details: Array<Record<string, unknown>> | undefined,
 ): Map<string, Record<string, unknown>> {
@@ -89,84 +68,8 @@ function detailMap(
   return map;
 }
 
-export function exportReportCsv(ctx: ExportReportContext) {
-  const rhythmByLine = detailMap(ctx.report.metricsV2?.rhythm?.details);
-  const projectionByLine = detailMap(ctx.report.metricsV2?.projection?.details);
-  const tipsByLine = new Map(
-    (ctx.report.interpretation?.lines ?? []).map((line) => [line.lineId, line]),
-  );
-  const actorName = (ctx.characterName || ctx.report.characterName || "").trim().toLowerCase();
-
-  const header = [
-    "orden",
-    "personaje",
-    "es_actor",
-    "texto",
-    "dicho",
-    "coincidencia_pct",
-    "estado",
-    "duracion_ms",
-    "palabras_min",
-    "demora_entrada_ms",
-    "silencios_ms",
-    "nivel_dbfs",
-    "emocion_esperada",
-    "consejo",
-  ];
-
-  const rows = (ctx.report.lineNotes ?? []).map((note) => {
-    const rhythm = rhythmByLine.get(note.lineId);
-    const projection = projectionByLine.get(note.lineId);
-    const tip = tipsByLine.get(note.lineId);
-    const silencios = Array.isArray(rhythm?.silenciosInternosMs)
-      ? (rhythm?.silenciosInternosMs as number[]).join(";")
-      : "";
-    const esActor =
-      !actorName || note.characterName.trim().toLowerCase() === actorName ? "sí" : "no";
-    return [
-      note.order,
-      note.characterName,
-      esActor,
-      note.text,
-      note.spoken ?? "",
-      typeof note.score === "number" ? Math.round(note.score * 100) : "",
-      lineState(note),
-      typeof rhythm?.duracionParlamentoMs === "number"
-        ? Math.round(rhythm.duracionParlamentoMs)
-        : "",
-      typeof rhythm?.palabrasPorMinuto === "number" ? Math.round(rhythm.palabrasPorMinuto) : "",
-      typeof rhythm?.demoraEntradaMs === "number" ? Math.round(rhythm.demoraEntradaMs) : "",
-      silencios,
-      typeof projection?.nivelMedianaDbfs === "number"
-        ? Number(projection.nivelMedianaDbfs).toFixed(1)
-        : "",
-      tip?.expectedEmotion ?? "",
-      tip?.tips ?? "",
-    ]
-      .map(csvEscape)
-      .join(",");
-  });
-
-  const csv = `\uFEFF${header.join(",")}\n${rows.join("\n")}\n`;
-  const name = `${reportExportBasename(ctx.report.sceneTitle, ctx.report.startedAt)}.csv`;
-  downloadBlob(new Blob([csv], { type: "text/csv;charset=utf-8" }), name);
-  return name;
-}
-
-export function exportReportPdf(ctx: ExportReportContext) {
-  // Abrir la ventana en el mismo gesto del usuario, antes de armar el HTML.
-  const win = window.open("", "_blank", "width=900,height=700");
-  if (!win) {
-    throw new Error("El navegador bloqueó la ventana de impresión.");
-  }
-  try {
-    win.opener = null;
-  } catch {
-    /* ignore */
-  }
-
+function buildReportHtml(ctx: ExportReportContext, basename: string) {
   const report = ctx.report;
-  const basename = reportExportBasename(report.sceneTitle, report.startedAt);
   const rhythmByLine = detailMap(report.metricsV2?.rhythm?.details);
   const notesOrigin = feedbackNotesOriginLine(report.feedbackSource);
 
@@ -220,7 +123,7 @@ export function exportReportPdf(ctx: ExportReportContext) {
     })
     .join("");
 
-  const html = `<!DOCTYPE html>
+  return `<!DOCTYPE html>
 <html lang="es">
 <head>
   <meta charset="utf-8" />
@@ -298,29 +201,73 @@ export function exportReportPdf(ctx: ExportReportContext) {
     adviceBlocks ||
     `<p>${escapeHtml(report.interpretation?.notice || "Sin consejos de interpretación.")}</p>`
   }
-
-  <script>
-    window.addEventListener("load", function () {
-      setTimeout(function () { window.focus(); window.print(); }, 200);
-    });
-  </script>
 </body>
 </html>`;
+}
 
-  win.document.open();
-  win.document.write(html);
-  win.document.close();
-  try {
-    win.focus();
+/** Genera el PDF vía iframe oculto + diálogo de impresión del navegador. */
+export function exportReportPdf(ctx: ExportReportContext) {
+  const basename = reportExportBasename(ctx.report.sceneTitle, ctx.report.startedAt);
+  const html = buildReportHtml(ctx, basename);
+
+  const existing = document.getElementById("ensaya-ia-print-frame");
+  if (existing) existing.remove();
+
+  const iframe = document.createElement("iframe");
+  iframe.id = "ensaya-ia-print-frame";
+  iframe.setAttribute("title", basename);
+  iframe.setAttribute("aria-hidden", "true");
+  iframe.style.position = "fixed";
+  iframe.style.right = "0";
+  iframe.style.bottom = "0";
+  iframe.style.width = "0";
+  iframe.style.height = "0";
+  iframe.style.border = "0";
+  iframe.style.opacity = "0";
+  iframe.style.pointerEvents = "none";
+  document.body.appendChild(iframe);
+
+  const win = iframe.contentWindow;
+  const doc = iframe.contentDocument ?? win?.document;
+  if (!win || !doc) {
+    iframe.remove();
+    throw new Error("No se pudo preparar la vista de impresión.");
+  }
+
+  doc.open();
+  doc.write(html);
+  doc.close();
+
+  let printed = false;
+  const cleanup = () => {
     window.setTimeout(() => {
       try {
-        win.print();
+        iframe.remove();
       } catch {
-        /* el diálogo de impresión puede fallar en contextos restringidos */
+        /* ignore */
       }
-    }, 250);
-  } catch {
-    /* ignore */
+    }, 1500);
+  };
+
+  const triggerPrint = () => {
+    if (printed) return;
+    printed = true;
+    try {
+      win.focus();
+      win.print();
+    } catch (error) {
+      cleanup();
+      throw error instanceof Error ? error : new Error("No se pudo abrir el diálogo de impresión.");
+    }
+    cleanup();
+  };
+
+  // Imprimir en cuanto el documento del iframe esté listo (sin ventana emergente).
+  if (doc.readyState === "complete") {
+    triggerPrint();
+  } else {
+    iframe.addEventListener("load", () => triggerPrint(), { once: true });
   }
+
   return `${basename}.pdf`;
 }
