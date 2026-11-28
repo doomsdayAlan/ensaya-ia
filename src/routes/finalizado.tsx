@@ -30,6 +30,7 @@ import {
   loadReportFromHistoryId,
   type LocalRehearsalReport,
 } from "@/lib/rehearsal-runtime";
+import { buildMetricBars, overallFromBars } from "@/lib/metrics-display";
 
 export const Route = createFileRoute("/finalizado")({
   component: Finalizado,
@@ -88,22 +89,34 @@ function Finalizado() {
     queryFn: getPerfilUsuario,
   });
   const profile = profileData?.profile;
-  const scores = [
-    { label: "Claridad", value: localReport?.clarity ?? report?.clarity_score ?? 0 },
-    { label: "Expresion", value: localReport?.expression ?? report?.expression_score ?? 0 },
-    { label: "Ritmo", value: localReport?.rhythm ?? report?.rhythm_score ?? 0 },
-    { label: "Proyeccion", value: localReport?.projection ?? report?.projection_score ?? 0 },
-    { label: "Memorizacion", value: localReport?.memorization ?? report?.memorization_score ?? 0 },
-  ];
-  const measuredScores = scores.filter((item) => item.value > 0);
-  const overall =
+  const modeEarly = localReport?.mode ?? report?.mode ?? "individual";
+  const metricBars = buildMetricBars({
+    mode: modeEarly,
+    memorization: localReport?.memorization ?? report?.memorization_score ?? 0,
+    clarity: localReport?.clarity ?? report?.clarity_score ?? 0,
+    expression: localReport?.expression ?? report?.expression_score ?? 0,
+    rhythm: localReport?.rhythm ?? report?.rhythm_score ?? 0,
+    projection: localReport?.projection ?? report?.projection_score ?? 0,
+    metricsV2: localReport?.metricsV2 ?? null,
+  });
+  const measuredScores = metricBars.filter(
+    (item) => typeof item.value === "number" && item.value > 0,
+  );
+  const fallbackOverall =
     localReport?.score ??
     report?.score ??
     (measuredScores.length
       ? Math.round(
-          measuredScores.reduce((sum, item) => sum + item.value, 0) / measuredScores.length,
+          measuredScores.reduce((sum, item) => sum + (item.value as number), 0) /
+            measuredScores.length,
         )
       : 0);
+  const overallInfo = overallFromBars(
+    metricBars,
+    fallbackOverall,
+    localReport?.metricsV2?.coveragePartial,
+  );
+  const overall = overallInfo.score ?? 0;
   const r = 56;
   const c = 2 * Math.PI * r;
   const offset = c - (overall / 100) * c;
@@ -115,7 +128,7 @@ function Finalizado() {
   const sceneLocation =
     localReport?.sceneLocation ?? report?.scene?.location ?? report?.scene?.description ?? "";
   const characterName = localReport?.characterName ?? report?.selectedCharacter?.name;
-  const mode = localReport?.mode ?? report?.mode ?? "individual";
+  const mode = modeEarly;
   const difficulty = localReport?.aiDifficulty ?? report?.ai_difficulty ?? 50;
   const startedAt = localReport?.startedAt ?? report?.started_at;
   const endedAt = localReport?.endedAt ?? report?.ended_at ?? null;
@@ -236,26 +249,35 @@ function Finalizado() {
               </svg>
               <div className="absolute inset-0 grid place-items-center">
                 <div className="text-center">
-                  <div className="text-3xl font-display text-primary">{overall}%</div>
+                  <div className="text-3xl font-display text-primary">
+                    {overallInfo.score == null ? "—" : `${overall}%`}
+                  </div>
                   <div className="text-[10px] text-muted-foreground tracking-widest uppercase">
-                    {overall >= 85 ? "Muy bien" : overall >= 70 ? "Buen avance" : "En practica"}
+                    {overallInfo.label}
                   </div>
                 </div>
               </div>
             </div>
             <div className="space-y-2">
-              {scores.map((score) => (
-                <div key={score.label}>
-                  <div className="flex justify-between text-xs mb-1">
+              {metricBars.map((score) => (
+                <div key={score.key}>
+                  <div className="flex justify-between text-xs mb-1 gap-2">
                     <span className="text-muted-foreground">{score.label}</span>
-                    <span>{score.value}%</span>
+                    <span className="text-right">{score.display}</span>
                   </div>
-                  <div className="h-1 rounded-full bg-surface overflow-hidden">
-                    <div
-                      className="h-full bg-primary-gradient"
-                      style={{ width: `${score.value}%` }}
-                    />
-                  </div>
+                  {score.showBar && typeof score.value === "number" ? (
+                    <div className="h-1 rounded-full bg-surface overflow-hidden">
+                      <div
+                        className="h-full bg-primary-gradient"
+                        style={{ width: `${score.value}%` }}
+                      />
+                    </div>
+                  ) : (
+                    <div className="h-1 rounded-full bg-surface/60" />
+                  )}
+                  {score.detail ? (
+                    <p className="mt-0.5 text-[10px] text-muted-foreground">{score.detail}</p>
+                  ) : null}
                 </div>
               ))}
             </div>
