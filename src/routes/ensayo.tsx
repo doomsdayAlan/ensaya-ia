@@ -73,7 +73,9 @@ import {
   saveGrabacionGrupo,
 } from "@/lib/grupos-api";
 import { analyzeTakeBlob, createTakeId } from "@/lib/audio/analyze-take";
-import { registerAnalyzedTake } from "@/lib/audio/take-registry";
+import { scoreProjectionLocal, scoreRhythmLocal } from "@/lib/audio/score-local";
+import { listSessionTakeAnalyses, registerAnalyzedTake } from "@/lib/audio/take-registry";
+import { loadProjectionReference, saveProjectionReference } from "@/lib/audio/voice-reference";
 import { patchGrabacionAnalysis } from "@/lib/grupo-recordings";
 import { desktopNotice, isOfflineMode, sessionSuccess } from "@/lib/session-prefs";
 
@@ -159,6 +161,7 @@ function Ensayo() {
   const turnOpenedAtMsRef = useRef<number | null>(null);
   const takeTrackRef = useRef<MediaStreamTrack | null>(null);
   const takeBlockRef = useRef<string | null>(null);
+  const pendingAnalysisRef = useRef<Set<Promise<unknown>>>(new Set());
   const [lastTakeUrl, setLastTakeUrl] = useState<string | null>(null);
   const [groupAudioUrls, setGroupAudioUrls] = useState<Record<string, string>>({});
   const advancingRef = useRef(false);
@@ -194,6 +197,11 @@ function Ensayo() {
   const [typedLine, setTypedLine] = useState("");
   const [lastScore, setLastScore] = useState<number | null>(null);
   const [micStream, setMicStream] = useState<MediaStream | null>(null);
+  const [projectionRefLabel, setProjectionRefLabel] = useState(() => {
+    const ref = loadProjectionReference();
+    return ref ? `${ref.nivelMedianaDbfs.toFixed(1)} dBFS` : null;
+  });
+  const [recordingReference, setRecordingReference] = useState(false);
 
   const { data: latest, isLoading: rehearsalLoading } = useQuery({
     queryKey: ["latest-rehearsal-v2"],
@@ -413,7 +421,7 @@ function Ensayo() {
     sessionId: string | null;
   }) => {
     // Fuera del camino crítico: no await aquí para no retrasar el avance.
-    void (async () => {
+    const job = (async () => {
       try {
         const analyzed = await analyzeTakeBlob({
           takeId: input.takeId,
@@ -456,6 +464,8 @@ function Ensayo() {
         // El ensayo no depende del análisis acústico.
       }
     })();
+    pendingAnalysisRef.current.add(job);
+    void job.finally(() => pendingAnalysisRef.current.delete(job));
   };
 
   const persistTake = async (line: ScriptLineWithCharacter, blob: Blob | null) => {
@@ -566,6 +576,14 @@ function Ensayo() {
     setIsRehearsing(false);
     setIsSpeaking(false);
 
+    // Dar un margen breve a los análisis en segundo plano (sin bloquear si fallan).
+    if (pendingAnalysisRef.current.size) {
+      await Promise.race([
+        Promise.allSettled([...pendingAnalysisRef.current]),
+        new Promise((resolve) => window.setTimeout(resolve, 2000)),
+      ]);
+    }
+
     const skipped = skippedRef.current;
     const repeated = repeatedRef.current;
     if (reason === "manual" && !isLecturaMode) {
@@ -600,7 +618,29 @@ function Ensayo() {
           userLinesCompleted,
           userLinesTotal: userLinesTotal || Math.max(1, userLinesCompleted),
         });
-    const { memorization, clarity, expression, rhythm, projection, score } = scored;
+    const { memorization, clarity, expression } = scored;
+    let { rhythm, projection, score } = scored;
+    const sessionTakes = listSessionTakeAnalyses(
+      activeConfig?.supabaseSessionId ?? activeConfig?.startedAt ?? null,
+    );
+    const spokenByLineId: Record<string, string | null | undefined> = {};
+    for (const note of lineNotesRef.current) {
+      if (note.spoken) spokenByLineId[note.lineId] = note.spoken;
+    }
+    const rhythmV2 = isLectura
+      ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
+      : scoreRhythmLocal({ takes: sessionTakes, spokenByLineId });
+    const projectionV2 = isLectura
+      ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
+      : scoreProjectionLocal({
+          takes: sessionTakes,
+          reference: loadProjectionReference(),
+        });
+    // Memorización (y claridad/expresión v1) no se tocan; Ritmo/Proyección usan v2 si hay valor.
+    if (typeof rhythmV2.value === "number") rhythm = rhythmV2.value;
+    if (typeof projectionV2.value === "number") projection = projectionV2.value;
+    score = Math.round((memorization + clarity + expression + rhythm + projection) / 5);
+    const metricsV2 = { rhythm: rhythmV2, projection: projectionV2 };
     const endedAt = new Date().toISOString();
     const fallbackFeedback = isLectura
       ? "Modo lectura: se reprodujeron las líneas sin evaluar memorización."
@@ -769,6 +809,7 @@ function Ensayo() {
           feedbackSource,
           feedbackModel,
           feedbackReason,
+          metricsV2,
           lineNotes: [...lineNotesRef.current],
           interpretation,
         },
@@ -1278,13 +1319,80 @@ function Ensayo() {
             Ritmo: <span className="text-primary">{modeLabel(mode)}</span>
           </div>
         </div>
-        <button
-          type="button"
-          onClick={() => setConfirmFinish(true)}
-          className="ml-auto inline-flex items-center gap-2 bg-destructive text-destructive-foreground rounded-lg px-3 py-2 text-sm hover:opacity-90"
-        >
-          <Square className="w-3.5 h-3.5 fill-current" /> Finalizar ensayo
-        </button>
+        <div className="ml-auto flex flex-wrap items-center gap-2">
+          {!isLecturaMode ? (
+            <button
+              type="button"
+              disabled={recordingReference || isRehearsing}
+              onClick={() => {
+                void (async () => {
+                  if (!navigator.mediaDevices?.getUserMedia) {
+                    toast.error("No hay micrófono disponible para la referencia.");
+                    return;
+                  }
+                  setRecordingReference(true);
+                  try {
+                    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+                    const track = stream.getAudioTracks()[0] ?? null;
+                    const recorder = new MediaRecorder(stream);
+                    const chunks: Blob[] = [];
+                    recorder.ondataavailable = (event) => {
+                      if (event.data.size) chunks.push(event.data);
+                    };
+                    const stopped = new Promise<Blob>((resolve) => {
+                      recorder.onstop = () => {
+                        stream.getTracks().forEach((t) => t.stop());
+                        resolve(new Blob(chunks, { type: recorder.mimeType || "audio/webm" }));
+                      };
+                    });
+                    recorder.start();
+                    toast.message("Di la frase de referencia (5–8 s)…");
+                    await new Promise((r) => window.setTimeout(r, 6500));
+                    if (recorder.state !== "inactive") recorder.stop();
+                    const blob = await stopped;
+                    const analyzed = await analyzeTakeBlob({
+                      takeId: createTakeId("ref"),
+                      lineId: "projection-reference",
+                      blob,
+                      track,
+                    });
+                    if (analyzed.analysis.nivelMedianaDbfs == null) {
+                      toast.error("No se detectó voz en la referencia. Inténtalo de nuevo.");
+                      return;
+                    }
+                    saveProjectionReference({
+                      nivelMedianaDbfs: analyzed.analysis.nivelMedianaDbfs,
+                      capturedAt: new Date().toISOString(),
+                      autoGainControl: analyzed.analysis.captureSettings?.autoGainControl ?? null,
+                    });
+                    setProjectionRefLabel(`${analyzed.analysis.nivelMedianaDbfs.toFixed(1)} dBFS`);
+                    toast.success("Referencia de proyección guardada.");
+                  } catch {
+                    toast.error("No se pudo grabar la referencia de proyección.");
+                  } finally {
+                    setRecordingReference(false);
+                  }
+                })();
+              }}
+              className="inline-flex items-center gap-2 border border-border bg-surface rounded-lg px-3 py-2 text-xs hover:border-primary/40 disabled:opacity-60"
+              title="Frase de referencia para Proyección (mismo micrófono y posición)"
+            >
+              <Mic className="w-3.5 h-3.5" />
+              {recordingReference
+                ? "Grabando referencia…"
+                : projectionRefLabel
+                  ? `Ref. ${projectionRefLabel}`
+                  : "Grabar referencia"}
+            </button>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => setConfirmFinish(true)}
+            className="inline-flex items-center gap-2 bg-destructive text-destructive-foreground rounded-lg px-3 py-2 text-sm hover:opacity-90"
+          >
+            <Square className="w-3.5 h-3.5 fill-current" /> Finalizar ensayo
+          </button>
+        </div>
       </div>
 
       <div className="grid lg:grid-cols-[1fr_300px] gap-5">
