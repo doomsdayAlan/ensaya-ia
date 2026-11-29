@@ -8,12 +8,16 @@ export const normalizar = (texto: string) =>
     .replace(/\s+/gu, " ");
 
 export function expandirTratamiento(nombre: string) {
-  return nombre.replace(/^(d\.|d(?:\.?ª|ña)\.?)\s+(?=\p{L})/iu, (marca, abreviatura: string) => {
-    const largo = abreviatura.toLocaleLowerCase("es") === "d." ? "Don" : "Doña";
-    return (
-      (nombre === nombre.toLocaleUpperCase("es") ? largo.toLocaleUpperCase("es") : largo) + " "
-    );
-  });
+  // Exige al menos dos letras tras D./D.ª (evita «D. R.» → «Don R»).
+  return nombre.replace(
+    /^(d\.|d(?:\.?ª|ña)\.?)\s+(?=\p{L}{2,})/iu,
+    (_marca, abreviatura: string) => {
+      const largo = abreviatura.toLocaleLowerCase("es") === "d." ? "Don" : "Doña";
+      return (
+        (nombre === nombre.toLocaleUpperCase("es") ? largo.toLocaleUpperCase("es") : largo) + " "
+      );
+    },
+  );
 }
 
 export const clavePersonaje = (nombre: string) =>
@@ -140,5 +144,14 @@ export function detectarDivision(
 
 export const transicionDeEscena = /^en la (?:siguiente|proxima|nueva) escena(?=$|[ ,.:])/u;
 export const marcaDeVerso = /^(?:#{1,6}\s+)?(?:(?:texto|libreto) en |en )?verso\s*[.:]?$/u;
+/** «Personajes», «Personajes: …» o «Personajes (por orden de aparición)». */
 export const encabezadoDeReparto =
-  /^(?:#{1,6}\s+)?(?:lista de personajes|personajes|reparto(?: de personajes)?|elenco)(?:\s*:\s*([\s\S]*)|\s*)$/iu;
+  /^(?:#{1,6}\s+)?(?:lista de personajes|personajes|reparto(?: de personajes)?|elenco)(?:\s*\([^)]*\))?(?:\s*:\s*([\s\S]*)|\s*)$/iu;
+
+/** Copyright, domicilio postal y apartados numerados de portada/anexo. */
+export const marcaEditorialDePortada =
+  /^(?:d\.?\s*r\.?(?:\s*[©®])?|c\.?\s*p\.?|apartado\s+postal|^\d{1,3}\.\s+\p{L})/iu;
+
+/** Encabezados y acotaciones tipográficas que no son papeles. */
+export const encabezadoEditorial =
+  /^(?:gui[oó]n(?:\s+teatral)?|anexo|pr[oó]logo|ep[ií]logo|índice|indice|bibliograf[ií]a|fin(?:\s+de\s+la\s+(?:obra|escena))?|introducci[oó]n|nota|notas|direcci[oó]n|contin[uú]a|gu[ií]a\s+de\s+montaje|queda\s+en\s+segundo\s+plano)(?:\s*[.:])?$/iu;

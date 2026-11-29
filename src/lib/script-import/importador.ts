@@ -6,8 +6,10 @@ import {
   claveSinAcentos,
   detectarDivision,
   encabezadoDeReparto,
+  encabezadoEditorial,
   expandirTratamiento,
   marcaDeVerso,
+  marcaEditorialDePortada,
   normalizar as forma,
   transicionDeEscena,
 } from "./formatos";
@@ -230,7 +232,8 @@ function leerRotulo(original, indice = new Map()) {
       return candidato(i, i + 1, "colon");
     } else if (valor === "." && original[i - 1] !== "." && original[i + 1] !== ".") {
       const anterior = original.slice(0, i).replace(/\*/gu, "").trim();
-      if (/^d(?:ña|\.?ª)?$/iu.test(anterior) && /^[ \t]+\p{Lu}/u.test(original.slice(i + 1)))
+      // «D. Pedro» / «D.ª María»: el punto del tratamiento no cierra el rótulo.
+      if (/^d(?:ña|\.?ª)?$/iu.test(anterior) && /^[ \t]+\p{L}{2,}/u.test(original.slice(i + 1)))
         continue;
       const resto = original.slice(i + 1, fin);
       const raya = /^[ \t]*[—–-][ \t]*/u.exec(resto);
@@ -273,6 +276,11 @@ function esMovimientoConNombre(texto: string) {
   return Boolean(movimiento && /\p{Lu}/u.test(movimiento[1]));
 }
 
+function esAbreviaturaEditorial(nombre: string) {
+  const n = forma(nombre).replace(/\./gu, "");
+  return /^(?:d\s*r|c\s*p)$/u.test(n) || /^\p{L}$/u.test(n) || /^\d+$/u.test(n);
+}
+
 function posibleNombre(s, enLista = false) {
   if (!s || s.length > 65 || s.split(/\s+/u).length > 6) return false;
   const n = forma(s);
@@ -283,9 +291,9 @@ function posibleNombre(s, enLista = false) {
     tiposCampo.has(n) ||
     campoEditorial.test(n) ||
     (!enLista && asuntoTecnico.test(n)) ||
-    /^(?:nota|notas|direccion|continua|fin|guion|prologo|epilogo|introduccion|guia de montaje)$/u.test(
-      n,
-    )
+    encabezadoEditorial.test(n) ||
+    esAbreviaturaEditorial(s) ||
+    marcaEditorialDePortada.test(s.trim())
   )
     return false;
   return s
@@ -408,6 +416,9 @@ export function proponerReparto(bloques) {
     } else if (!porNombre.has(k) && declarados.size) {
       if (declarados.size > 1) return;
       k = [...declarados][0];
+    } else if (clase !== "reparto" && reparto.entradas.length && !porNombre.has(k)) {
+      // Con elenco declarado no se inventan fichas por rótulos editoriales o ajenos.
+      return;
     }
     if (clase === "rotulo" && !porNombre.has(k) && dividirRotuloCompartido(nombre).length > 1)
       return;
@@ -507,12 +518,23 @@ export function analizarBloque(original, opciones) {
     (lineaUnica && (esFinLista.test(encabezado) || marcaDeVerso.test(encabezado)))
   )
     return bloque("metadato", todo("metadato"));
+  if (
+    lineaUnica &&
+    (encabezadoEditorial.test(encabezado) || marcaEditorialDePortada.test(original.trim()))
+  )
+    return bloque("metadato", todo("metadato"));
   const division = lineaUnica && detectarDivision(original);
   if (division) return bloque("estructura", todo("estructura"), [], { division });
   if (transicionDeEscena.test(encabezado)) return bloque("transicion", todo("estructura"));
 
   const rotulo = leerRotulo(original, indice);
   const hablantes = rotulo ? resolverHablantes(rotulo.nombre, indice) : [];
+  if (
+    rotulo &&
+    !hablantes.length &&
+    (encabezadoEditorial.test(forma(rotulo.nombre)) || esAbreviaturaEditorial(rotulo.nombre))
+  )
+    return bloque("metadato", todo("metadato"));
   if (rotulo && hablantes.length) {
     const marcas =
       rotulo.marca < 0

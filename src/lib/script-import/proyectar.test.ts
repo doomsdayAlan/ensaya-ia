@@ -45,6 +45,51 @@ test("La importación conserva un parlamento envuelto y abre la escena indicada 
   assert.equal(setup.script?.raw_text, rawText);
 });
 
+test("La portada y el anexo editorial no crean fichas fuera del elenco declarado", () => {
+  const rawText = [
+    "GUION TEATRAL",
+    "TU MENTIRA",
+    "D. R. © Comisión Nacional",
+    "C. P. 10200, Ciudad de México.",
+    "1. La imaginación.",
+    "Personajes (por orden de aparición)",
+    "• Sol",
+    "• Don Pedro",
+    "QUEDA EN SEGUNDO PLANO.",
+    "SOL: Ya llegué a la plaza.",
+    "DON PEDRO: Te esperaba bajo el farol.",
+    "ANEXO",
+  ].join("\n");
+  const setup = buildScriptSetupFromImportador({ title: "Tu mentira", rawText }, "usuario");
+  assert.deepEqual(
+    setup.characters.map(({ name }) => name),
+    ["Sol", "Don Pedro"],
+  );
+  assert.deepEqual(
+    setup.lines.map((line) => [line.character?.name, line.text]),
+    [
+      ["Sol", "Ya llegué a la plaza."],
+      ["Don Pedro", "Te esperaba bajo el farol."],
+    ],
+  );
+  for (const editorial of [
+    "GUION TEATRAL",
+    "TU MENTIRA",
+    "DON R",
+    "C",
+    "1",
+    "QUEDA EN SEGUNDO PLANO",
+    "ANEXO",
+    "COMISIÓN NACIONAL DE LOS DERECHOS HUMANOS",
+  ]) {
+    assert.equal(
+      setup.characters.some((c) => c.name.toLocaleUpperCase("es") === editorial),
+      false,
+      editorial,
+    );
+  }
+});
+
 test("Una réplica en conjunto usa una sola línea y cada personaje mantiene su papel", () => {
   const rawText = [
     "Personajes: Nora, Elías y Leo.",
