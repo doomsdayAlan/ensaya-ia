@@ -472,11 +472,17 @@ function ConfigEnsayo() {
       if (!setup.lines?.length) {
         throw new Error("La escena seleccionada no tiene líneas para sincronizar.");
       }
-      const presencial = isPresencialCast(sessionCast);
-      const firstCastId = sessionCast?.[0]?.characterId ?? null;
+      // Solo en grupo se usa el reparto presencial; en individual/lectura se ignora (se conserva en UI).
+      const activeSessionCast = mode === "grupo" ? sessionCast : null;
+      const presencial = mode === "grupo" && isPresencialCast(sessionCast);
+      const firstCastId = activeSessionCast?.[0]?.characterId ?? null;
       let characterId = selectedCharacter?.id ?? firstCastId;
       if (!characterId) {
-        throw new Error("Asigna al menos un personaje a una persona presente.");
+        throw new Error(
+          mode === "grupo"
+            ? "Asigna al menos un personaje a una persona presente."
+            : "Selecciona el personaje que interpretas.",
+        );
       }
 
       let grupoId: string | null = lockedGrupoId;
@@ -515,7 +521,7 @@ function ConfigEnsayo() {
         source: setup.script.id.startsWith("00000000-0000-4000-8000") ? "demo" : "supabase",
         grupoId: presencial ? null : grupoId,
         useProfileVoiceForAll,
-        sessionCast,
+        sessionCast: activeSessionCast,
       });
     },
     onSuccess: (active) => {
@@ -536,14 +542,17 @@ function ConfigEnsayo() {
     setup?.characters?.find((character) => character?.id === selectedCharacterId) ?? null;
   const sceneHasNoLines =
     !setupLoading && Boolean(setup?.script && setup?.scene) && (setup?.lines?.length ?? 0) === 0;
+  const isGroupMode = mode === "grupo";
   const namedParticipants = participants.map((name) => name.trim()).filter(Boolean);
+  // En individual/lectura no contar el reparto de grupo (se conserva en estado por si vuelven a Grupo).
+  const effectiveSessionCast = isGroupMode ? sessionCast : null;
   const sessionRoles = useMemo(
     () =>
       rolesForSession({
         selectedCharacterId,
-        sessionCast,
+        sessionCast: effectiveSessionCast,
       }),
-    [selectedCharacterId, sessionCast],
+    [selectedCharacterId, effectiveSessionCast],
   );
   const humanAssignedCount = sessionRoles.length;
   const canStartRehearsal = humanAssignedCount >= 1 && !sceneHasNoLines && !setupLoading;
@@ -648,17 +657,19 @@ function ConfigEnsayo() {
             subtitle="Selecciona quién interpretas y revisa las voces sintéticas."
             action={
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const count = Math.max(2, namedParticipants.length || numPhysicalHumans);
-                    handleCalculateCast(count);
-                  }}
-                  className="inline-flex items-center gap-1.5 text-xs bg-primary/10 text-primary border border-primary/30 rounded-lg px-2.5 py-1.5 hover:bg-primary/20 transition"
-                  title="Asignar múltiples personajes a personas presentes sin choques escénicos"
-                >
-                  <Sparkles className="w-3.5 h-3.5" /> Reparto inteligente
-                </button>
+                {isGroupMode ? (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const count = Math.max(2, namedParticipants.length || numPhysicalHumans);
+                      handleCalculateCast(count);
+                    }}
+                    className="inline-flex items-center gap-1.5 text-xs bg-primary/10 text-primary border border-primary/30 rounded-lg px-2.5 py-1.5 hover:bg-primary/20 transition"
+                    title="Asignar múltiples personajes a personas presentes sin choques escénicos"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" /> Reparto inteligente
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => {
@@ -691,88 +702,90 @@ function ConfigEnsayo() {
                 }}
               />
             </div>
-            <div className="mb-4 rounded-xl border border-border/60 bg-surface/50 p-4">
-              <div className="flex items-start justify-between gap-3 mb-3">
-                <div>
-                  <p className="text-sm font-medium flex items-center gap-1.5">
-                    <Users className="w-4 h-4 text-primary" /> Participantes
-                  </p>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Nombres reales de quienes ensayan en este dispositivo. Luego asigna cada
-                    personaje a una persona o déjalo en Voz (IA).
-                  </p>
+            {isGroupMode ? (
+              <div className="mb-4 rounded-xl border border-border/60 bg-surface/50 p-4">
+                <div className="flex items-start justify-between gap-3 mb-3">
+                  <div>
+                    <p className="text-sm font-medium flex items-center gap-1.5">
+                      <Users className="w-4 h-4 text-primary" /> Participantes
+                    </p>
+                    <p className="text-xs text-muted-foreground mt-0.5">
+                      Nombres reales de quienes ensayan en este dispositivo. Luego asigna cada
+                      personaje a una persona o déjalo en Voz (IA).
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setParticipants((prev) => [...prev, ""])}
+                    className="inline-flex items-center gap-1 text-xs border border-border rounded-lg px-2.5 py-1.5 hover:border-primary/40 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" /> Añadir
+                  </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setParticipants((prev) => [...prev, ""])}
-                  className="inline-flex items-center gap-1 text-xs border border-border rounded-lg px-2.5 py-1.5 hover:border-primary/40 shrink-0"
-                >
-                  <Plus className="w-3.5 h-3.5" /> Añadir
-                </button>
-              </div>
-              <div className="space-y-2">
-                {participants.map((name, index) => (
-                  <div key={`participant-${index}`} className="flex items-center gap-2">
-                    <input
-                      value={name}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setParticipants((prev) => {
-                          const next = [...prev];
-                          next[index] = value;
-                          return next;
-                        });
-                        const previous = name.trim();
-                        const nextName = value.trim();
-                        if (previous && previous !== nextName) {
-                          setSessionCast((current) => {
-                            if (!current?.length) return current ?? null;
-                            const updated = current.map((member) =>
-                              member.participantName?.trim() === previous
-                                ? {
-                                    ...member,
-                                    participantName: nextName || previous,
-                                    actorType: nextName || previous,
-                                  }
-                                : member,
-                            );
-                            return nextName
-                              ? updated
-                              : updated.filter(
-                                  (member) => member.participantName?.trim() !== previous,
-                                );
+                <div className="space-y-2">
+                  {participants.map((name, index) => (
+                    <div key={`participant-${index}`} className="flex items-center gap-2">
+                      <input
+                        value={name}
+                        onChange={(event) => {
+                          const value = event.target.value;
+                          setParticipants((prev) => {
+                            const next = [...prev];
+                            next[index] = value;
+                            return next;
                           });
-                        }
-                      }}
-                      placeholder={`Persona ${index + 1}`}
-                      className="flex-1 bg-surface border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring"
-                    />
-                    {participants.length > 2 ? (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const removed = name.trim();
-                          setParticipants((prev) => prev.filter((_, i) => i !== index));
-                          if (removed) {
+                          const previous = name.trim();
+                          const nextName = value.trim();
+                          if (previous && previous !== nextName) {
                             setSessionCast((current) => {
-                              const next = (current ?? []).filter(
-                                (member) => member.participantName?.trim() !== removed,
+                              if (!current?.length) return current ?? null;
+                              const updated = current.map((member) =>
+                                member.participantName?.trim() === previous
+                                  ? {
+                                      ...member,
+                                      participantName: nextName || previous,
+                                      actorType: nextName || previous,
+                                    }
+                                  : member,
                               );
-                              return next.length ? next : null;
+                              return nextName
+                                ? updated
+                                : updated.filter(
+                                    (member) => member.participantName?.trim() !== previous,
+                                  );
                             });
                           }
                         }}
-                        className="p-2 rounded-lg text-muted-foreground hover:text-destructive"
-                        aria-label="Quitar participante"
-                      >
-                        <X className="w-4 h-4" />
-                      </button>
-                    ) : null}
-                  </div>
-                ))}
+                        placeholder={`Persona ${index + 1}`}
+                        className="flex-1 bg-surface border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring"
+                      />
+                      {participants.length > 2 ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const removed = name.trim();
+                            setParticipants((prev) => prev.filter((_, i) => i !== index));
+                            if (removed) {
+                              setSessionCast((current) => {
+                                const next = (current ?? []).filter(
+                                  (member) => member.participantName?.trim() !== removed,
+                                );
+                                return next.length ? next : null;
+                              });
+                            }
+                          }}
+                          className="p-2 rounded-lg text-muted-foreground hover:text-destructive"
+                          aria-label="Quitar participante"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
               </div>
-            </div>
-            {castModalOpen && castResult && (
+            ) : null}
+            {isGroupMode && castModalOpen && castResult && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4 animate-in fade-in">
                 <div className="w-full max-w-xl bg-surface border border-border rounded-2xl shadow-2xl p-6 relative">
                   <div className="flex items-start justify-between mb-4">
@@ -946,18 +959,23 @@ function ConfigEnsayo() {
             <div className="space-y-3">
               {(setup?.characters || []).filter(Boolean).map((character) => {
                 const active = selectedCharacterId === character.id;
-                const castMember = sessionCast?.find(
-                  (member) => member.characterId === character.id,
-                );
-                const tag = castMember
-                  ? castMember.participantName?.trim() || roleLabelFor(character.id, sessionRoles)
-                  : active && !sessionCast?.length
+                const castMember = isGroupMode
+                  ? sessionCast?.find((member) => member.characterId === character.id)
+                  : undefined;
+                const tag = isGroupMode
+                  ? castMember
+                    ? castMember.participantName?.trim() || roleLabelFor(character.id, sessionRoles)
+                    : active && !sessionCast?.length
+                      ? "Tú"
+                      : "Voz"
+                  : active
                     ? "Tú"
                     : "Voz";
                 const assignedName = castMember?.participantName?.trim() || "";
+                const interpretValue = isGroupMode ? assignedName : active ? "__self__" : "";
 
                 const chooseCharacter = () => {
-                  // Elegir personaje no borra el reparto presencial.
+                  // Elegir personaje no borra el reparto presencial (solo se usa en grupo).
                   setSelectedCharacterId((cur) => (cur === character.id ? cur : character.id));
                 };
 
@@ -1001,27 +1019,46 @@ function ConfigEnsayo() {
                           Interpreta
                         </span>
                         <select
-                          value={assignedName}
+                          value={interpretValue}
                           onChange={(event) => {
                             const value = event.target.value;
-                            setSessionCast((current) =>
-                              assignParticipantToCharacter(current, character.id, value || null),
-                            );
-                            if (value) {
-                              setSelectedCharacterId((cur) => cur ?? character.id);
+                            if (isGroupMode) {
+                              setSessionCast((current) =>
+                                assignParticipantToCharacter(current, character.id, value || null),
+                              );
+                              if (value) {
+                                setSelectedCharacterId((cur) => cur ?? character.id);
+                              }
+                              return;
+                            }
+                            // Individual / lectura: solo Tú o Voz; no escribir nombres de participantes.
+                            if (value === "__self__") {
+                              setSelectedCharacterId(character.id);
+                            } else if (selectedCharacterId === character.id) {
+                              const other =
+                                (setup?.characters || []).find(
+                                  (item) => item && item.id !== character.id,
+                                )?.id ?? null;
+                              setSelectedCharacterId(other);
                             }
                           }}
                           className="mt-1 w-full bg-surface border border-input rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring"
                         >
                           <option value="">Voz (IA)</option>
-                          {namedParticipants.map((person) => (
-                            <option key={person} value={person}>
-                              {person}
-                            </option>
-                          ))}
-                          {assignedName && !namedParticipants.includes(assignedName) ? (
-                            <option value={assignedName}>{assignedName}</option>
-                          ) : null}
+                          {isGroupMode ? (
+                            <>
+                              {namedParticipants.map((person) => (
+                                <option key={person} value={person}>
+                                  {person}
+                                </option>
+                              ))}
+                              {assignedName && !namedParticipants.includes(assignedName) ? (
+                                <option value={assignedName}>{assignedName}</option>
+                              ) : null}
+                            </>
+                          ) : (
+                            <option value="__self__">Tú</option>
+                          )}
                         </select>
                       </label>
                       {tag !== "Voz" ? (
@@ -1122,7 +1159,10 @@ function ConfigEnsayo() {
                   return (
                     <button
                       key={item.value}
-                      onClick={() => setMode(item.value)}
+                      onClick={() => {
+                        setMode(item.value);
+                        if (item.value !== "grupo") setCastModalOpen(false);
+                      }}
                       className={`p-3 rounded-lg border text-left transition ${
                         active
                           ? "border-primary bg-primary/10 text-primary"
