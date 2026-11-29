@@ -129,6 +129,8 @@ function Finalizado() {
   const sceneLocation =
     localReport?.sceneLocation ?? report?.scene?.location ?? report?.scene?.description ?? "";
   const characterName = localReport?.characterName ?? report?.selectedCharacter?.name;
+  const participantBlocks = localReport?.participants?.length ? localReport.participants : null;
+  const isGroupReport = Boolean(participantBlocks && participantBlocks.length >= 2);
   const mode = modeEarly;
   const difficulty = localReport?.aiDifficulty ?? report?.ai_difficulty ?? 50;
   const startedAt = localReport?.startedAt ?? report?.started_at;
@@ -284,8 +286,19 @@ function Finalizado() {
             />
             <Row
               icon={Crown}
-              k="Personaje"
-              v={characterName ? `${characterName} (Tu)` : "Sin personaje"}
+              k={isGroupReport ? "Elenco" : "Personaje"}
+              v={
+                isGroupReport
+                  ? participantBlocks!
+                      .map(
+                        (p) =>
+                          `${p.participantName} (${p.characterNames.join(", ") || "sin personaje"})`,
+                      )
+                      .join(" · ")
+                  : characterName
+                    ? `${characterName} (Tu)`
+                    : "Sin personaje"
+              }
             />
             <Row
               icon={Sparkles}
@@ -301,76 +314,181 @@ function Finalizado() {
           </dl>
         </div>
 
-        <div className="bg-card border border-border/60 rounded-xl p-5">
-          <h3 className="font-medium mb-4">Tu desempeno</h3>
-          <div className="grid grid-cols-[auto_1fr] gap-6 items-center">
-            <div className="relative w-36 h-36">
-              <svg viewBox="0 0 128 128" className="w-full h-full -rotate-90">
-                <circle cx="64" cy="64" r={r} stroke="var(--border)" strokeWidth="8" fill="none" />
-                <circle
-                  cx="64"
-                  cy="64"
-                  r={r}
-                  stroke="url(#g)"
-                  strokeWidth="8"
-                  fill="none"
-                  strokeDasharray={c}
-                  strokeDashoffset={offset}
-                  strokeLinecap="round"
-                />
-                <defs>
-                  <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
-                    <stop offset="0%" stopColor="var(--primary-hover)" />
-                    <stop offset="100%" stopColor="var(--primary)" />
-                  </linearGradient>
-                </defs>
-              </svg>
-              <div className="absolute inset-0 grid place-items-center">
-                <div className="text-center">
-                  <div className="text-3xl font-display text-primary">
-                    {overallInfo.score == null ? "—" : `${overall}%`}
-                  </div>
-                  <div className="text-[10px] text-muted-foreground tracking-widest uppercase">
-                    {overallInfo.label}
+        {!isGroupReport ? (
+          <div className="bg-card border border-border/60 rounded-xl p-5">
+            <h3 className="font-medium mb-4">Tu desempeno</h3>
+            <div className="grid grid-cols-[auto_1fr] gap-6 items-center">
+              <div className="relative w-36 h-36">
+                <svg viewBox="0 0 128 128" className="w-full h-full -rotate-90">
+                  <circle
+                    cx="64"
+                    cy="64"
+                    r={r}
+                    stroke="var(--border)"
+                    strokeWidth="8"
+                    fill="none"
+                  />
+                  <circle
+                    cx="64"
+                    cy="64"
+                    r={r}
+                    stroke="url(#g)"
+                    strokeWidth="8"
+                    fill="none"
+                    strokeDasharray={c}
+                    strokeDashoffset={offset}
+                    strokeLinecap="round"
+                  />
+                  <defs>
+                    <linearGradient id="g" x1="0" y1="0" x2="1" y2="1">
+                      <stop offset="0%" stopColor="var(--primary-hover)" />
+                      <stop offset="100%" stopColor="var(--primary)" />
+                    </linearGradient>
+                  </defs>
+                </svg>
+                <div className="absolute inset-0 grid place-items-center">
+                  <div className="text-center">
+                    <div className="text-3xl font-display text-primary">
+                      {overallInfo.score == null ? "—" : `${overall}%`}
+                    </div>
+                    <div className="text-[10px] text-muted-foreground tracking-widest uppercase">
+                      {overallInfo.label}
+                    </div>
                   </div>
                 </div>
               </div>
-            </div>
-            <div className="space-y-2">
-              {metricBars.map((score) => (
-                <div key={score.key}>
-                  <div className="flex justify-between text-xs mb-1 gap-2">
-                    <span className="text-muted-foreground">{score.label}</span>
-                    <span className="text-right">{score.display}</span>
-                  </div>
-                  {score.showBar && typeof score.value === "number" ? (
-                    <div className="h-1 rounded-full bg-surface overflow-hidden">
-                      <div
-                        className="h-full bg-primary-gradient"
-                        style={{ width: `${score.value}%` }}
-                      />
+              <div className="space-y-2">
+                {metricBars.map((score) => (
+                  <div key={score.key}>
+                    <div className="flex justify-between text-xs mb-1 gap-2">
+                      <span className="text-muted-foreground">{score.label}</span>
+                      <span className="text-right">{score.display}</span>
                     </div>
-                  ) : (
-                    <div className="h-1 rounded-full bg-surface/60" />
-                  )}
-                  {score.detail ? (
-                    <p className="mt-0.5 text-[10px] text-muted-foreground">{score.detail}</p>
-                  ) : null}
-                </div>
-              ))}
+                    {score.showBar && typeof score.value === "number" ? (
+                      <div className="h-1 rounded-full bg-surface overflow-hidden">
+                        <div
+                          className="h-full bg-primary-gradient"
+                          style={{ width: `${score.value}%` }}
+                        />
+                      </div>
+                    ) : (
+                      <div className="h-1 rounded-full bg-surface/60" />
+                    )}
+                    {score.detail ? (
+                      <p className="mt-0.5 text-[10px] text-muted-foreground">{score.detail}</p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </div>
+            <DirectorAvatar
+              mode="feedback"
+              text={feedback}
+              score={mode === "lectura" ? undefined : overall}
+              className="mt-4"
+            />
+            <p className="mt-2 text-[11px] text-muted-foreground">
+              {feedbackNotesOriginLine(localReport?.feedbackSource)}
+            </p>
+          </div>
+        ) : (
+          <div className="bg-card border border-border/60 rounded-xl p-5">
+            <h3 className="font-medium mb-2">Ensayo presencial</h3>
+            <p className="text-sm text-muted-foreground mb-3">
+              Hay un bloque de métricas por cada persona. La proyección no se evalúa en grupo.
+            </p>
+            <div className="text-3xl font-display text-primary">{overall}%</div>
+            <div className="text-[10px] text-muted-foreground tracking-widest uppercase">
+              Promedio del elenco
             </div>
           </div>
-          <DirectorAvatar
-            mode="feedback"
-            text={feedback}
-            score={mode === "lectura" ? undefined : overall}
-            className="mt-4"
-          />
-          <p className="mt-2 text-[11px] text-muted-foreground">
-            {feedbackNotesOriginLine(localReport?.feedbackSource)}
-          </p>
-        </div>
+        )}
       </div>
+
+      {isGroupReport
+        ? participantBlocks!.map((person) => {
+            const bars = buildMetricBars({
+              mode: modeEarly,
+              memorization: person.memorization,
+              clarity: person.clarity,
+              expression: person.expression,
+              rhythm: person.rhythm,
+              projection: person.projection,
+              metricsV2: person.metricsV2,
+            });
+            return (
+              <div
+                key={person.participantName}
+                className="bg-card border border-border/60 rounded-xl p-5 mb-5"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+                  <div>
+                    <h3 className="font-medium text-lg">{person.participantName}</h3>
+                    <p className="text-xs text-muted-foreground">
+                      {person.characterNames.join(", ") || "Sin personaje"}
+                    </p>
+                  </div>
+                  <div className="text-2xl font-display text-primary">{person.score}%</div>
+                </div>
+                <div className="space-y-2 mb-4">
+                  {bars.map((score) => (
+                    <div key={score.key}>
+                      <div className="flex justify-between text-xs mb-1 gap-2">
+                        <span className="text-muted-foreground">{score.label}</span>
+                        <span className="text-right">{score.display}</span>
+                      </div>
+                      {score.showBar && typeof score.value === "number" ? (
+                        <div className="h-1 rounded-full bg-surface overflow-hidden">
+                          <div
+                            className="h-full bg-primary-gradient"
+                            style={{ width: `${score.value}%` }}
+                          />
+                        </div>
+                      ) : (
+                        <div className="h-1 rounded-full bg-surface/60" />
+                      )}
+                      {score.detail ? (
+                        <p className="mt-0.5 text-[10px] text-muted-foreground">{score.detail}</p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+                {person.feedback ? (
+                  <p className="text-sm text-muted-foreground border-t border-border/40 pt-3">
+                    {person.feedback}
+                  </p>
+                ) : null}
+                {person.lineNotes?.length ? (
+                  <div className="mt-4 space-y-2 border-t border-border/40 pt-3">
+                    <p className="text-xs uppercase tracking-wider text-muted-foreground">
+                      Notas de sus líneas
+                    </p>
+                    {person.lineNotes.map((note) => (
+                      <div
+                        key={`${person.participantName}-${note.lineId}-${note.order}`}
+                        className="rounded-lg border border-border/50 bg-surface p-3 text-sm"
+                      >
+                        <div className="flex justify-between text-xs text-muted-foreground mb-1">
+                          <span>
+                            {note.order}. {note.characterName}
+                          </span>
+                          <span>
+                            {typeof note.score === "number"
+                              ? `${Math.round(note.score * 100)}%`
+                              : note.skipped
+                                ? "Omitida"
+                                : "—"}
+                          </span>
+                        </div>
+                        <p>{note.text}</p>
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+            );
+          })
+        : null}
 
       <div className="grid lg:grid-cols-3 gap-5 mb-6">
         <div className="bg-card border border-border/60 rounded-xl p-5">

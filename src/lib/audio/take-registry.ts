@@ -52,6 +52,22 @@ export function listSessionTakeAnalyses(sessionId?: string | null): TakeAnalysis
   return rows;
 }
 
+/** Tomas de la sesión filtradas por participante (ensayo presencial). */
+export function listSessionTakeAnalysesForParticipant(
+  participantName: string,
+  sessionId?: string | null,
+): TakeAnalysis[] {
+  const key = participantName.trim().toLocaleLowerCase("es");
+  const rows: TakeAnalysis[] = [];
+  for (const entry of byTakeId.values()) {
+    if (sessionId && entry.sessionId && entry.sessionId !== sessionId) continue;
+    const name = (entry.participantName ?? "").trim().toLocaleLowerCase("es");
+    if (name !== key) continue;
+    rows.push(entry.analysis);
+  }
+  return rows;
+}
+
 export function clearTakeRegistry() {
   byTakeId.clear();
   latestByLine.clear();

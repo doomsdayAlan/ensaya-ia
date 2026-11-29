@@ -83,8 +83,17 @@ import { scoreProjectionLocal, scoreRhythmLocal } from "@/lib/audio/score-local"
 import {
   clearTakeRegistry,
   listSessionTakeAnalyses,
+  listSessionTakeAnalysesForParticipant,
   registerAnalyzedTake,
 } from "@/lib/audio/take-registry";
+import {
+  averageParticipantScores,
+  charactersForParticipant,
+  groupProjectionMetric,
+  recomputeScoreWithoutProjection,
+  scoreParticipantLocal,
+  type ParticipantReport,
+} from "@/lib/participant-metrics";
 import { loadProjectionReference, saveProjectionReference } from "@/lib/audio/voice-reference";
 import { patchGrabacionAnalysis } from "@/lib/grupo-recordings";
 import { resolveMemorizationMetric } from "@/lib/metrics-display";
@@ -183,6 +192,7 @@ function Ensayo() {
   const sttErrorRef = useRef<string | null>(null);
   const skippedRef = useRef(0);
   const repeatedRef = useRef(0);
+  const repeatedByParticipantRef = useRef<Record<string, number>>({});
   const lineNotesRef = useRef<RehearsalLineNote[]>([]);
   const failedLineIdRef = useRef<string | null>(null);
   const finalEvalTimerRef = useRef<number | null>(null);
@@ -662,187 +672,48 @@ function Ensayo() {
     const completedLines = Math.min(lines.length, activeLineIndex + (reason === "done" ? 1 : 0));
     const userLinesCompleted = scoresRef.current.length;
     const isLectura = mode === "lectura";
-    // Modo lectura: no puntua memorizacion; se guarda como "lectura" en el historial.
-    const scored = isLectura
-      ? {
-          memorization: 0,
-          clarity: 0,
-          expression: 0,
-          rhythm: 0,
-          projection: 0,
-          score: 0,
-        }
-      : scoreRehearsal({
-          userLineScores: scoresRef.current,
-          skipped,
-          repeated,
-          userLinesCompleted,
-          userLinesTotal: userLinesTotal || Math.max(1, userLinesCompleted),
-        });
-    const { memorization } = scored;
-    let { clarity, expression, rhythm, projection, score } = scored;
-    const sessionTakes = listSessionTakeAnalyses(
-      activeConfig?.supabaseSessionId ?? activeConfig?.startedAt ?? null,
-    );
+    const sessionKey = activeConfig?.supabaseSessionId ?? activeConfig?.startedAt ?? null;
     const spokenByLineId: Record<string, string | null | undefined> = {};
     for (const note of lineNotesRef.current) {
       if (note.spoken) spokenByLineId[note.lineId] = note.spoken;
     }
-    const plannedUserLines = userLinesTotal || Math.max(1, userLinesCompleted);
     const cueByLineId: Record<string, string | null | undefined> = {};
     for (const line of lines) {
       if (line.character_id && humanCharacterIds.has(line.character_id)) {
         cueByLineId[line.id] = line.cue ?? "";
       }
     }
-    // Solo tomas humanas (startTake en turno del actor); las líneas de otros no se analizan.
-    let rhythmV2 = isLectura
-      ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
-      : scoreRhythmLocal({ takes: sessionTakes, spokenByLineId, cueByLineId });
-    let projectionV2 = isLectura
-      ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
-      : scoreProjectionLocal({
-          takes: sessionTakes,
-          reference: loadProjectionReference(),
-        });
-    if (analysisWaitTimedOut && !isLectura) {
-      if (sessionTakes.length === 0) {
-        rhythmV2 = {
-          value: null,
-          status: "sin_evaluar",
-          motivo: "análisis de audio incompleto",
-          details: rhythmV2.details,
-        };
-        projectionV2 = {
-          value: null,
-          status: "sin_evaluar",
-          motivo: "análisis de audio incompleto",
-          details: projectionV2.details,
-        };
-      } else {
-        // Hay tomas listas: conservar puntuación y marcar muestra parcial.
-        rhythmV2 = {
-          ...rhythmV2,
-          status: typeof rhythmV2.value === "number" ? "muestra_parcial" : "sin_evaluar",
-          motivo: "análisis de audio incompleto",
-        };
-        projectionV2 = {
-          ...projectionV2,
-          status: typeof projectionV2.value === "number" ? "muestra_parcial" : "sin_evaluar",
-          motivo: "análisis de audio incompleto",
-        };
-      }
-    }
-    // Memorización no se toca; Ritmo/Proyección usan v2 si hay valor.
-    if (typeof rhythmV2.value === "number") rhythm = rhythmV2.value;
-    if (typeof projectionV2.value === "number") projection = projectionV2.value;
-    const hasSpokenNote = lineNotesRef.current.some((note) => Boolean(note.spoken?.trim()));
-    const memorizationV2 = resolveMemorizationMetric({
-      isLectura,
-      acceptedCount: scoresRef.current.length,
-      finalTranscriptCount: finalTranscriptCountRef.current,
-      sttError: sttErrorRef.current,
-      hasSpokenNote,
-      memorization,
-      skipped,
-      finishReason: reason,
-    });
+    const endedAt = new Date().toISOString();
+    const profile = profileData?.profile;
+    const takeScriptId = activeConfig?.scriptId ?? setup?.script?.id ?? latest?.script_id ?? null;
+    const takeSceneId = activeConfig?.sceneId ?? setup?.scene?.id ?? latest?.scene_id ?? null;
+    const takeGroupId = isGrupoMode && !isPresencial ? grupoId : INDIVIDUAL_TAKE_GROUP;
+    const spokenByLine = new Map(
+      lineNotesRef.current.map((note) => [note.lineId, note.spoken ?? ""]),
+    );
+
+    let memorization = 0;
+    let clarity = 0;
+    let expression = 0;
+    let rhythm = 0;
+    let projection = 0;
+    let score = 0;
     let metricsV2: NonNullable<
       import("@/lib/rehearsal-runtime").LocalRehearsalReport["metricsV2"]
     > = {
-      rhythm: { ...rhythmV2, planned: plannedUserLines },
-      projection: { ...projectionV2, planned: plannedUserLines },
-      memorization: memorizationV2,
-      coveragePartial:
-        analysisWaitTimedOut && sessionTakes.length > 0
-          ? true
-          : rhythmV2.status === "muestra_parcial" || projectionV2.status === "muestra_parcial",
+      rhythm: { value: null, status: "sin_audio", motivo: null, details: [] },
+      projection: { value: null, status: "sin_audio", motivo: null, details: [] },
+      memorization: { value: null, status: "ok", motivo: null },
+      coveragePartial: false,
       rubricVersion: null,
       interpretationMode: "rubrica",
     };
-    if (memorizationV2.status === "sin_transcripcion") {
-      metricsV2 = {
-        ...metricsV2,
-        clarity: {
-          value: null,
-          status: "sin_evaluar",
-          motivo: memorizationV2.motivo ?? "sin transcripción",
-          evaluated: 0,
-          attempted: plannedUserLines,
-          source: "local",
-        },
-        expression: {
-          value: null,
-          status: "sin_evaluar",
-          motivo: memorizationV2.motivo ?? "sin transcripción",
-          evaluated: 0,
-          attempted: plannedUserLines,
-          source: "local",
-        },
-      };
-    }
-    const recomputeScore = () => {
-      const vals: number[] = [];
-      if (typeof memorizationV2.value === "number") vals.push(memorizationV2.value);
-      if (metricsV2.clarity) {
-        if (typeof metricsV2.clarity.value === "number") vals.push(metricsV2.clarity.value);
-      } else if (!isLectura) {
-        vals.push(clarity);
-      }
-      if (metricsV2.expression) {
-        if (typeof metricsV2.expression.value === "number") vals.push(metricsV2.expression.value);
-      } else if (!isLectura) {
-        vals.push(expression);
-      }
-      if (typeof rhythmV2.value === "number") vals.push(rhythmV2.value);
-      if (typeof projectionV2.value === "number") vals.push(projectionV2.value);
-      return vals.length ? Math.round(vals.reduce((sum, n) => sum + n, 0) / vals.length) : 0;
-    };
-    score = recomputeScore();
-    const endedAt = new Date().toISOString();
-    const fallbackFeedback = isLectura
+    let feedback = isLectura
       ? "Modo lectura: se reprodujeron las líneas sin evaluar memorización."
-      : buildFeedback({
-          memorization,
-          completed: completedLines,
-          total: lines.length,
-          skipped,
-        });
-    let feedback = fallbackFeedback;
+      : "";
     let feedbackSource: "gemini" | "local" = "local";
     let feedbackModel: string | null = null;
     let feedbackReason: string | null = isOfflineMode() ? "no hay conexión" : null;
-    // Lectura: no pedir notas de director al modelo (no hay memorizacion que evaluar).
-    const wantsAiNotes = !isLectura && activeConfig?.feedbackEnabled !== false && !isOfflineMode();
-    if (wantsAiNotes) {
-      try {
-        const notes = await requestRehearsalFeedback({
-          data: {
-            scriptTitle: setup?.script?.title ?? "Sin libreto",
-            sceneTitle: setup?.scene?.title ?? "Sin escena",
-            characterName: selectedCharacter?.name ?? "Actor",
-            memorization,
-            completed: completedLines,
-            total: lines.length,
-            skipped,
-            difficulty,
-            mode,
-          },
-        });
-        if (notes?.text) {
-          // La fuente sigue al texto mostrado; no la reescribimos después.
-          feedback = notes.text;
-          feedbackSource = notes.source === "gemini" ? "gemini" : "local";
-          feedbackModel = notes.model ?? null;
-          feedbackReason = notes.reason ?? null;
-        }
-      } catch {
-        feedback = fallbackFeedback;
-        feedbackSource = "local";
-        feedbackReason = "no hay conexión";
-      }
-    }
-
     let interpretation: {
       disclaimer: string;
       notice: string | null;
@@ -862,146 +733,557 @@ function Ensayo() {
         intention?: string;
       }>;
     } | null = null;
-    const profile = profileData?.profile;
-    const takeScriptId = activeConfig?.scriptId ?? setup?.script?.id ?? latest?.script_id ?? null;
-    const takeSceneId = activeConfig?.sceneId ?? setup?.scene?.id ?? latest?.scene_id ?? null;
-    const takeGroupId = isGrupoMode ? grupoId : INDIVIDUAL_TAKE_GROUP;
-    const spokenByLine = new Map(
-      lineNotesRef.current.map((note) => [note.lineId, note.spoken ?? ""]),
-    );
-    const interpretationLines = lines
-      .filter((line) => line.character_id && humanCharacterIds.has(line.character_id))
-      .map((line) => ({
-        lineId: line.id,
-        text: line.text,
-        cue: line.cue ?? "",
-        baseEmotion: line.character?.base_emotion ?? "",
-        spoken: spokenByLine.get(line.id) ?? "",
-      }));
-    const wantsInterpretation =
-      Boolean(takeScriptId && takeGroupId && profile?.user_id && profile.user_id !== "guest") &&
-      shouldRequestInterpretation({
-        mode,
-        termsAccepted: profile?.terms_version === TERMS_VERSION,
-        audioEnabled: profile?.interpretation_audio_enabled !== false,
-        offline: isOfflineMode(),
-        hasTakes: interpretationLines.length > 0,
-      });
-    if (wantsInterpretation && takeScriptId && takeGroupId && profile?.user_id) {
-      setClosingMessage("Analizando la interpretación…");
-      try {
-        const collected = await collectInterpretationTakes({
-          scriptId: takeScriptId,
-          sceneId: takeSceneId,
-          grupoId: takeGroupId,
-          userId: profile.user_id,
-          sceneTitle: setup?.scene?.title ?? "",
-          lines: interpretationLines,
+    let participantsReports: ParticipantReport[] | null = null;
+    let reportCharacterName = selectedCharacter?.name ?? "Actor";
+
+    if (multiHuman && !isLectura) {
+      const cast = activeConfig?.sessionCast ?? null;
+      const characters = (setup?.characters ?? []).map((c) => ({ id: c.id, name: c.name }));
+      participantsReports = [];
+      for (const person of participantNames) {
+        const { characterIds, characterNames } = charactersForParticipant(cast, person, characters);
+        const personLineIds = new Set(
+          lines
+            .filter((line) => line.character_id && characterIds.includes(line.character_id))
+            .map((line) => line.id),
+        );
+        const personCues: Record<string, string | null | undefined> = {};
+        const personSpoken: Record<string, string | null | undefined> = {};
+        for (const lineId of personLineIds) {
+          personCues[lineId] = cueByLineId[lineId];
+          personSpoken[lineId] = spokenByLineId[lineId];
+        }
+        const personTakes = listSessionTakeAnalysesForParticipant(person, sessionKey);
+        let bundle = scoreParticipantLocal({
+          participantName: person,
+          characterIds,
+          characterNames,
+          lineNotes: lineNotesRef.current,
+          linesTotal: personLineIds.size || 1,
+          repeated: repeatedByParticipantRef.current[person] ?? 0,
+          takes: personTakes,
+          spokenByLineId: personSpoken,
+          cueByLineId: personCues,
+          isLectura: false,
+          analysisWaitTimedOut,
+          finalTranscriptCount: finalTranscriptCountRef.current,
+          sttError: sttErrorRef.current,
+          finishReason: reason,
         });
-        if (collected.takes.length > 0) {
-          const result = await requestInterpretationAdvice({ data: { takes: collected.takes } });
-          interpretation = result.advice ?? null;
-          if (interpretation && collected.notice && !interpretation.notice) {
-            interpretation = { ...interpretation, notice: collected.notice };
+
+        const personFallback = buildFeedback({
+          memorization: bundle.memorization,
+          completed: completedLines,
+          total: lines.length,
+          skipped: bundle.skippedLines,
+        });
+        let personFeedback = personFallback;
+        let personFeedbackSource: "gemini" | "local" = "local";
+        let personFeedbackModel: string | null = null;
+        let personFeedbackReason: string | null = isOfflineMode() ? "no hay conexión" : null;
+        if (activeConfig?.feedbackEnabled !== false && !isOfflineMode()) {
+          try {
+            const notes = await requestRehearsalFeedback({
+              data: {
+                scriptTitle: setup?.script?.title ?? "Sin libreto",
+                sceneTitle: setup?.scene?.title ?? "Sin escena",
+                characterName: characterNames.join(", ") || person,
+                memorization: bundle.memorization,
+                completed: completedLines,
+                total: lines.length,
+                skipped: bundle.skippedLines,
+                difficulty,
+                mode,
+              },
+            });
+            if (notes?.text) {
+              personFeedback = notes.text;
+              personFeedbackSource = notes.source === "gemini" ? "gemini" : "local";
+              personFeedbackModel = notes.model ?? null;
+              personFeedbackReason = notes.reason ?? null;
+            }
+          } catch {
+            personFeedback = personFallback;
+            personFeedbackSource = "local";
+            personFeedbackReason = "no hay conexión";
           }
-          const interpMode =
-            result.mode === "consejos" || result.mode === "rubrica" ? result.mode : "rubrica";
-          metricsV2 = { ...metricsV2, interpretationMode: interpMode };
-          const rubric = result.rubricScores;
-          const rubricHasScore =
-            rubric &&
-            (typeof rubric.clarity.value === "number" ||
-              typeof rubric.expression.value === "number");
-          if (rubric && rubricHasScore) {
-            if (typeof rubric.clarity.value === "number") clarity = rubric.clarity.value;
-            if (typeof rubric.expression.value === "number") expression = rubric.expression.value;
-            metricsV2 = {
-              ...metricsV2,
-              clarity: {
-                value: rubric.clarity.value,
-                status: rubric.clarity.status,
-                motivo: rubric.clarity.motivo,
-                evaluated: rubric.clarity.evaluated,
-                attempted: rubric.clarity.attempted,
-                planned: plannedUserLines,
-                source: "gemini_rubrica",
-              },
-              expression: {
-                value: rubric.expression.value,
-                status: rubric.expression.status,
-                motivo: rubric.expression.motivo,
-                evaluated: rubric.expression.evaluated,
-                attempted: rubric.expression.attempted,
-                planned: plannedUserLines,
-                source: "gemini_rubrica",
-              },
-              rubricVersion: rubric.rubricVersion,
-              coveragePartial:
-                rubric.clarity.status === "muestra_parcial" ||
-                rubric.expression.status === "muestra_parcial" ||
-                rhythmV2.status === "muestra_parcial" ||
-                projectionV2.status === "muestra_parcial",
+        }
+
+        let personInterpretation: ParticipantReport["interpretation"] = null;
+        const personInterpLines = lines
+          .filter((line) => line.character_id && characterIds.includes(line.character_id))
+          .map((line) => ({
+            lineId: line.id,
+            text: line.text,
+            cue: line.cue ?? "",
+            baseEmotion: line.character?.base_emotion ?? "",
+            spoken: spokenByLine.get(line.id) ?? "",
+          }));
+        const wantsInterpretation =
+          Boolean(takeScriptId && takeGroupId && profile?.user_id && profile.user_id !== "guest") &&
+          shouldRequestInterpretation({
+            mode,
+            termsAccepted: profile?.terms_version === TERMS_VERSION,
+            audioEnabled: profile?.interpretation_audio_enabled !== false,
+            offline: isOfflineMode(),
+            hasTakes: personInterpLines.length > 0,
+          });
+        if (wantsInterpretation && takeScriptId && takeGroupId && profile?.user_id) {
+          setClosingMessage(`Analizando interpretación de ${person}…`);
+          try {
+            const collected = await collectInterpretationTakes({
+              scriptId: takeScriptId,
+              sceneId: takeSceneId,
+              grupoId: takeGroupId,
+              userId: profile.user_id,
+              sceneTitle: setup?.scene?.title ?? "",
+              lines: personInterpLines,
+            });
+            if (collected.takes.length > 0) {
+              const result = await requestInterpretationAdvice({
+                data: { takes: collected.takes },
+              });
+              personInterpretation = result.advice ?? null;
+              if (personInterpretation && collected.notice && !personInterpretation.notice) {
+                personInterpretation = { ...personInterpretation, notice: collected.notice };
+              }
+              const interpMode =
+                result.mode === "consejos" || result.mode === "rubrica" ? result.mode : "rubrica";
+              let nextMetrics = {
+                ...bundle.metricsV2,
+                interpretationMode: interpMode,
+              };
+              const rubric = result.rubricScores;
+              const rubricHasScore =
+                rubric &&
+                (typeof rubric.clarity.value === "number" ||
+                  typeof rubric.expression.value === "number");
+              if (rubric && rubricHasScore) {
+                nextMetrics = {
+                  ...nextMetrics,
+                  clarity: {
+                    value: rubric.clarity.value,
+                    status: rubric.clarity.status,
+                    motivo: rubric.clarity.motivo,
+                    evaluated: rubric.clarity.evaluated,
+                    attempted: rubric.clarity.attempted,
+                    planned: Math.max(1, personLineIds.size),
+                    source: "gemini_rubrica",
+                  },
+                  expression: {
+                    value: rubric.expression.value,
+                    status: rubric.expression.status,
+                    motivo: rubric.expression.motivo,
+                    evaluated: rubric.expression.evaluated,
+                    attempted: rubric.expression.attempted,
+                    planned: Math.max(1, personLineIds.size),
+                    source: "gemini_rubrica",
+                  },
+                  rubricVersion: rubric.rubricVersion,
+                  coveragePartial:
+                    rubric.clarity.status === "muestra_parcial" ||
+                    rubric.expression.status === "muestra_parcial" ||
+                    bundle.metricsV2.rhythm.status === "muestra_parcial",
+                };
+              }
+              const nextClarity =
+                typeof nextMetrics.clarity?.value === "number"
+                  ? nextMetrics.clarity.value
+                  : bundle.clarity;
+              const nextExpression =
+                typeof nextMetrics.expression?.value === "number"
+                  ? nextMetrics.expression.value
+                  : bundle.expression;
+              const nextScore = recomputeScoreWithoutProjection({
+                memorization: bundle.memorization,
+                clarity: nextClarity,
+                expression: nextExpression,
+                rhythm:
+                  typeof bundle.metricsV2.rhythm.value === "number"
+                    ? bundle.metricsV2.rhythm.value
+                    : null,
+                clarityMetric: nextMetrics.clarity,
+                expressionMetric: nextMetrics.expression,
+              });
+              bundle = {
+                ...bundle,
+                clarity: nextClarity,
+                expression: nextExpression,
+                score: nextScore,
+                metricsV2: nextMetrics,
+              };
+            } else {
+              const dropReason =
+                takeBlockRef.current ?? collected.dropReason ?? "no hubo tomas de audio válidas";
+              personInterpretation = {
+                disclaimer: INTERPRETATION_DISCLAIMER,
+                notice: dropReason,
+                source: "template",
+                model: null,
+                reason: dropReason,
+                lines: [],
+              };
+            }
+          } catch (error) {
+            const failReason = error instanceof Error ? error.message : "no hay conexión";
+            personInterpretation = {
+              disclaimer: INTERPRETATION_DISCLAIMER,
+              notice: failReason,
+              source: "template",
+              model: null,
+              reason: failReason,
+              lines: [],
             };
-            score = recomputeScore();
-          } else if (interpMode === "rubrica") {
-            // Gemini falló / 429 / sin niveles: respaldo por texto + aviso en UI.
-            metricsV2 = { ...metricsV2, interpretationMode: "rubrica" };
-            score = recomputeScore();
           }
+        }
+
+        participantsReports.push({
+          ...bundle,
+          feedback: personFeedback,
+          feedbackSource: personFeedbackSource,
+          feedbackModel: personFeedbackModel,
+          feedbackReason: personFeedbackReason,
+          interpretation: personInterpretation,
+        });
+      }
+
+      const averages = averageParticipantScores(participantsReports);
+      memorization = averages.memorization;
+      clarity = averages.clarity;
+      expression = averages.expression;
+      rhythm = averages.rhythm;
+      projection = 0;
+      score = averages.score;
+      const first = participantsReports[0];
+      reportCharacterName = first?.characterNames[0] ?? first?.participantName ?? "Actor";
+      metricsV2 = {
+        ...(first?.metricsV2 ?? metricsV2),
+        projection: { ...groupProjectionMetric(), planned: userLinesTotal || 1 },
+        memorization: {
+          value: memorization,
+          status: "ok",
+          motivo: "promedio de participantes",
+        },
+        coveragePartial: participantsReports.some((p) => Boolean(p.metricsV2.coveragePartial)),
+      };
+      feedback =
+        participantsReports.map((p) => `${p.participantName}: ${p.feedback ?? ""}`).join("\n\n") ||
+        buildFeedback({
+          memorization,
+          completed: completedLines,
+          total: lines.length,
+          skipped,
+        });
+      feedbackSource = participantsReports.some((p) => p.feedbackSource === "gemini")
+        ? "gemini"
+        : "local";
+      interpretation = first?.interpretation
+        ? {
+            disclaimer: first.interpretation.disclaimer,
+            notice: first.interpretation.notice,
+            source: first.interpretation.source ?? "template",
+            model: first.interpretation.model ?? null,
+            reason: first.interpretation.reason ?? null,
+            lines: first.interpretation.lines,
+          }
+        : null;
+    } else {
+      // Ensayo individual (o lectura): flujo previo, con Proyección normal.
+      const scored = isLectura
+        ? {
+            memorization: 0,
+            clarity: 0,
+            expression: 0,
+            rhythm: 0,
+            projection: 0,
+            score: 0,
+          }
+        : scoreRehearsal({
+            userLineScores: scoresRef.current,
+            skipped,
+            repeated,
+            userLinesCompleted,
+            userLinesTotal: userLinesTotal || Math.max(1, userLinesCompleted),
+          });
+      memorization = scored.memorization;
+      clarity = scored.clarity;
+      expression = scored.expression;
+      rhythm = scored.rhythm;
+      projection = scored.projection;
+      score = scored.score;
+      const sessionTakes = listSessionTakeAnalyses(sessionKey);
+      const plannedUserLines = userLinesTotal || Math.max(1, userLinesCompleted);
+      let rhythmV2 = isLectura
+        ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
+        : scoreRhythmLocal({ takes: sessionTakes, spokenByLineId, cueByLineId });
+      let projectionV2 = isLectura
+        ? { value: null, status: "sin_audio" as const, motivo: "modo lectura", details: [] }
+        : scoreProjectionLocal({
+            takes: sessionTakes,
+            reference: loadProjectionReference(),
+          });
+      if (analysisWaitTimedOut && !isLectura) {
+        if (sessionTakes.length === 0) {
+          rhythmV2 = {
+            value: null,
+            status: "sin_evaluar",
+            motivo: "análisis de audio incompleto",
+            details: rhythmV2.details,
+          };
+          projectionV2 = {
+            value: null,
+            status: "sin_evaluar",
+            motivo: "análisis de audio incompleto",
+            details: projectionV2.details,
+          };
         } else {
-          const dropReason =
-            takeBlockRef.current ?? collected.dropReason ?? "no hubo tomas de audio válidas";
+          rhythmV2 = {
+            ...rhythmV2,
+            status: typeof rhythmV2.value === "number" ? "muestra_parcial" : "sin_evaluar",
+            motivo: "análisis de audio incompleto",
+          };
+          projectionV2 = {
+            ...projectionV2,
+            status: typeof projectionV2.value === "number" ? "muestra_parcial" : "sin_evaluar",
+            motivo: "análisis de audio incompleto",
+          };
+        }
+      }
+      if (typeof rhythmV2.value === "number") rhythm = rhythmV2.value;
+      if (typeof projectionV2.value === "number") projection = projectionV2.value;
+      const hasSpokenNote = lineNotesRef.current.some((note) => Boolean(note.spoken?.trim()));
+      const memorizationV2 = resolveMemorizationMetric({
+        isLectura,
+        acceptedCount: scoresRef.current.length,
+        finalTranscriptCount: finalTranscriptCountRef.current,
+        sttError: sttErrorRef.current,
+        hasSpokenNote,
+        memorization,
+        skipped,
+        finishReason: reason,
+      });
+      metricsV2 = {
+        rhythm: { ...rhythmV2, planned: plannedUserLines },
+        projection: { ...projectionV2, planned: plannedUserLines },
+        memorization: memorizationV2,
+        coveragePartial:
+          analysisWaitTimedOut && sessionTakes.length > 0
+            ? true
+            : rhythmV2.status === "muestra_parcial" || projectionV2.status === "muestra_parcial",
+        rubricVersion: null,
+        interpretationMode: "rubrica",
+      };
+      if (memorizationV2.status === "sin_transcripcion") {
+        metricsV2 = {
+          ...metricsV2,
+          clarity: {
+            value: null,
+            status: "sin_evaluar",
+            motivo: memorizationV2.motivo ?? "sin transcripción",
+            evaluated: 0,
+            attempted: plannedUserLines,
+            source: "local",
+          },
+          expression: {
+            value: null,
+            status: "sin_evaluar",
+            motivo: memorizationV2.motivo ?? "sin transcripción",
+            evaluated: 0,
+            attempted: plannedUserLines,
+            source: "local",
+          },
+        };
+      }
+      const recomputeScore = () => {
+        const vals: number[] = [];
+        if (typeof memorizationV2.value === "number") vals.push(memorizationV2.value);
+        if (metricsV2.clarity) {
+          if (typeof metricsV2.clarity.value === "number") vals.push(metricsV2.clarity.value);
+        } else if (!isLectura) {
+          vals.push(clarity);
+        }
+        if (metricsV2.expression) {
+          if (typeof metricsV2.expression.value === "number") vals.push(metricsV2.expression.value);
+        } else if (!isLectura) {
+          vals.push(expression);
+        }
+        if (typeof rhythmV2.value === "number") vals.push(rhythmV2.value);
+        if (typeof projectionV2.value === "number") vals.push(projectionV2.value);
+        return vals.length ? Math.round(vals.reduce((sum, n) => sum + n, 0) / vals.length) : 0;
+      };
+      score = recomputeScore();
+      const fallbackFeedback = isLectura
+        ? "Modo lectura: se reprodujeron las líneas sin evaluar memorización."
+        : buildFeedback({
+            memorization,
+            completed: completedLines,
+            total: lines.length,
+            skipped,
+          });
+      feedback = fallbackFeedback;
+      const wantsAiNotes =
+        !isLectura && activeConfig?.feedbackEnabled !== false && !isOfflineMode();
+      if (wantsAiNotes) {
+        try {
+          const notes = await requestRehearsalFeedback({
+            data: {
+              scriptTitle: setup?.script?.title ?? "Sin libreto",
+              sceneTitle: setup?.scene?.title ?? "Sin escena",
+              characterName: selectedCharacter?.name ?? "Actor",
+              memorization,
+              completed: completedLines,
+              total: lines.length,
+              skipped,
+              difficulty,
+              mode,
+            },
+          });
+          if (notes?.text) {
+            feedback = notes.text;
+            feedbackSource = notes.source === "gemini" ? "gemini" : "local";
+            feedbackModel = notes.model ?? null;
+            feedbackReason = notes.reason ?? null;
+          }
+        } catch {
+          feedback = fallbackFeedback;
+          feedbackSource = "local";
+          feedbackReason = "no hay conexión";
+        }
+      }
+
+      const interpretationLines = lines
+        .filter((line) => line.character_id && humanCharacterIds.has(line.character_id))
+        .map((line) => ({
+          lineId: line.id,
+          text: line.text,
+          cue: line.cue ?? "",
+          baseEmotion: line.character?.base_emotion ?? "",
+          spoken: spokenByLine.get(line.id) ?? "",
+        }));
+      const wantsInterpretation =
+        Boolean(takeScriptId && takeGroupId && profile?.user_id && profile.user_id !== "guest") &&
+        shouldRequestInterpretation({
+          mode,
+          termsAccepted: profile?.terms_version === TERMS_VERSION,
+          audioEnabled: profile?.interpretation_audio_enabled !== false,
+          offline: isOfflineMode(),
+          hasTakes: interpretationLines.length > 0,
+        });
+      if (wantsInterpretation && takeScriptId && takeGroupId && profile?.user_id) {
+        setClosingMessage("Analizando la interpretación…");
+        try {
+          const collected = await collectInterpretationTakes({
+            scriptId: takeScriptId,
+            sceneId: takeSceneId,
+            grupoId: takeGroupId,
+            userId: profile.user_id,
+            sceneTitle: setup?.scene?.title ?? "",
+            lines: interpretationLines,
+          });
+          if (collected.takes.length > 0) {
+            const result = await requestInterpretationAdvice({ data: { takes: collected.takes } });
+            interpretation = result.advice ?? null;
+            if (interpretation && collected.notice && !interpretation.notice) {
+              interpretation = { ...interpretation, notice: collected.notice };
+            }
+            const interpMode =
+              result.mode === "consejos" || result.mode === "rubrica" ? result.mode : "rubrica";
+            metricsV2 = { ...metricsV2, interpretationMode: interpMode };
+            const rubric = result.rubricScores;
+            const rubricHasScore =
+              rubric &&
+              (typeof rubric.clarity.value === "number" ||
+                typeof rubric.expression.value === "number");
+            if (rubric && rubricHasScore) {
+              if (typeof rubric.clarity.value === "number") clarity = rubric.clarity.value;
+              if (typeof rubric.expression.value === "number") expression = rubric.expression.value;
+              metricsV2 = {
+                ...metricsV2,
+                clarity: {
+                  value: rubric.clarity.value,
+                  status: rubric.clarity.status,
+                  motivo: rubric.clarity.motivo,
+                  evaluated: rubric.clarity.evaluated,
+                  attempted: rubric.clarity.attempted,
+                  planned: plannedUserLines,
+                  source: "gemini_rubrica",
+                },
+                expression: {
+                  value: rubric.expression.value,
+                  status: rubric.expression.status,
+                  motivo: rubric.expression.motivo,
+                  evaluated: rubric.expression.evaluated,
+                  attempted: rubric.expression.attempted,
+                  planned: plannedUserLines,
+                  source: "gemini_rubrica",
+                },
+                rubricVersion: rubric.rubricVersion,
+                coveragePartial:
+                  rubric.clarity.status === "muestra_parcial" ||
+                  rubric.expression.status === "muestra_parcial" ||
+                  rhythmV2.status === "muestra_parcial" ||
+                  projectionV2.status === "muestra_parcial",
+              };
+              score = recomputeScore();
+            } else if (interpMode === "rubrica") {
+              metricsV2 = { ...metricsV2, interpretationMode: "rubrica" };
+              score = recomputeScore();
+            }
+          } else {
+            const dropReason =
+              takeBlockRef.current ?? collected.dropReason ?? "no hubo tomas de audio válidas";
+            interpretation = {
+              disclaimer: INTERPRETATION_DISCLAIMER,
+              notice: dropReason,
+              source: "template",
+              model: null,
+              reason: dropReason,
+              lines: [],
+            };
+            metricsV2 = { ...metricsV2, interpretationMode: "rubrica" };
+          }
+        } catch (error) {
+          const failReason = error instanceof Error ? error.message : "no hay conexión";
           interpretation = {
             disclaimer: INTERPRETATION_DISCLAIMER,
-            notice: dropReason,
+            notice: failReason,
             source: "template",
             model: null,
-            reason: dropReason,
+            reason: failReason,
             lines: [],
           };
-          // Sin ida extra: default rúbrica → Claridad/Expresión locales + aviso de respaldo.
           metricsV2 = { ...metricsV2, interpretationMode: "rubrica" };
         }
-      } catch (error) {
-        const failReason = error instanceof Error ? error.message : "no hay conexión";
+      } else if (
+        !isLectura &&
+        profile?.terms_version === TERMS_VERSION &&
+        profile.interpretation_audio_enabled !== false &&
+        isOfflineMode()
+      ) {
         interpretation = {
           disclaimer: INTERPRETATION_DISCLAIMER,
-          notice: failReason,
+          notice: "no hay conexión",
           source: "template",
           model: null,
-          reason: failReason,
+          reason: "no hay conexión",
           lines: [],
         };
-        // Respaldo por texto (modo rúbrica por defecto) sin sondeo vacío.
-        metricsV2 = { ...metricsV2, interpretationMode: "rubrica" };
       }
-    } else if (
-      !isLectura &&
-      profile?.terms_version === TERMS_VERSION &&
-      profile.interpretation_audio_enabled !== false &&
-      isOfflineMode()
-    ) {
-      interpretation = {
-        disclaimer: INTERPRETATION_DISCLAIMER,
-        notice: "no hay conexión",
-        source: "template",
-        model: null,
-        reason: "no hay conexión",
-        lines: [],
-      };
-    }
 
-    if (metricsV2.clarity) {
-      clarity = typeof metricsV2.clarity.value === "number" ? metricsV2.clarity.value : 0;
+      if (metricsV2.clarity) {
+        clarity = typeof metricsV2.clarity.value === "number" ? metricsV2.clarity.value : 0;
+      }
+      if (metricsV2.expression) {
+        expression =
+          typeof metricsV2.expression.value === "number" ? metricsV2.expression.value : 0;
+      }
+      if (typeof rhythmV2.value === "number") rhythm = rhythmV2.value;
+      else if (rhythmV2.value == null && (analysisWaitTimedOut || isLectura)) rhythm = 0;
+      if (typeof projectionV2.value === "number") projection = projectionV2.value;
+      else if (projectionV2.value == null && (analysisWaitTimedOut || isLectura)) projection = 0;
+      score = recomputeScore();
+      memorization = typeof memorizationV2.value === "number" ? memorizationV2.value : memorization;
     }
-    if (metricsV2.expression) {
-      expression = typeof metricsV2.expression.value === "number" ? metricsV2.expression.value : 0;
-    }
-    if (typeof rhythmV2.value === "number") rhythm = rhythmV2.value;
-    else if (rhythmV2.value == null && (analysisWaitTimedOut || isLectura)) rhythm = 0;
-    if (typeof projectionV2.value === "number") projection = projectionV2.value;
-    else if (projectionV2.value == null && (analysisWaitTimedOut || isLectura)) projection = 0;
-    score = recomputeScore();
 
     try {
       saveLocalReport(
@@ -1009,7 +1291,7 @@ function Ensayo() {
           scriptTitle: setup?.script?.title ?? "Sin libreto",
           sceneTitle: setup?.scene?.title ?? "Sin escena",
           sceneLocation: setup?.scene?.location ?? setup?.scene?.description ?? null,
-          characterName: selectedCharacter?.name ?? "Actor",
+          characterName: reportCharacterName,
           mode,
           aiDifficulty: difficulty,
           startedAt: activeConfig?.startedAt ?? latest?.started_at ?? endedAt,
@@ -1018,8 +1300,7 @@ function Ensayo() {
           totalLines: lines.length,
           skippedLines: skipped,
           repeatedLines: repeated,
-          memorization:
-            typeof memorizationV2.value === "number" ? memorizationV2.value : memorization,
+          memorization,
           clarity,
           expression,
           rhythm,
@@ -1031,6 +1312,8 @@ function Ensayo() {
           feedbackReason,
           metricsV2,
           lineNotes: [...lineNotesRef.current],
+          sessionCast: activeConfig?.sessionCast ?? null,
+          participants: participantsReports,
           interpretation,
         },
         {
@@ -1137,6 +1420,10 @@ function Ensayo() {
       1;
     if (failedLineIdRef.current === currentLine.id) {
       repeatedRef.current += 1;
+      if (humanTurnLabel) {
+        repeatedByParticipantRef.current[humanTurnLabel] =
+          (repeatedByParticipantRef.current[humanTurnLabel] ?? 0) + 1;
+      }
     } else {
       failedLineIdRef.current = currentLine.id;
     }
@@ -1409,6 +1696,7 @@ function Ensayo() {
     sttErrorRef.current = null;
     skippedRef.current = 0;
     repeatedRef.current = 0;
+    repeatedByParticipantRef.current = {};
     lineNotesRef.current = [];
     failedLineIdRef.current = null;
     setMicArmed(false);
@@ -1462,6 +1750,10 @@ function Ensayo() {
     // No contar repetición al retroceder desde una línea de la voz.
     if (isHumanTurn) {
       repeatedRef.current += 1;
+      if (humanTurnLabel) {
+        repeatedByParticipantRef.current[humanTurnLabel] =
+          (repeatedByParticipantRef.current[humanTurnLabel] ?? 0) + 1;
+      }
     }
     if (target?.character_id && humanCharacterIds.has(target.character_id)) {
       const hadAccepted = lineNotesRef.current.some(
@@ -1491,6 +1783,7 @@ function Ensayo() {
     sttErrorRef.current = null;
     skippedRef.current = 0;
     repeatedRef.current = 0;
+    repeatedByParticipantRef.current = {};
     lineNotesRef.current = [];
     failedLineIdRef.current = null;
     setMicArmed(false);

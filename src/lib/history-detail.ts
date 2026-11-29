@@ -39,21 +39,56 @@ const HISTORY_JSON_BUDGET = 180_000;
 export function compactHistoryDetail(report: {
   lineNotes?: HistoryLineNote[];
   interpretation?: HistoryInterpretation | null;
+  participants?: Array<Record<string, unknown>> | null;
+  sessionCast?: Array<Record<string, unknown>> | null;
+  metricsV2?: Record<string, unknown> | null;
 }) {
   const lineNotes = (report.lineNotes ?? []).slice(0, 80).map((note) => trimNote(note, 500));
   let interpretation = trimInterpretation(report.interpretation ?? null, 400);
-  let packed = JSON.stringify({ lineNotes, interpretation });
+  const participants = compactParticipants(report.participants ?? null, 400);
+  const sessionCast = (report.sessionCast ?? null)?.slice(0, 40) ?? null;
+  const metricsV2 = report.metricsV2 ?? null;
+  let packed = JSON.stringify({ lineNotes, interpretation, participants, sessionCast, metricsV2 });
   if (packed.length > HISTORY_JSON_BUDGET) {
     interpretation = trimInterpretation(interpretation, 120);
     packed = JSON.stringify({
       lineNotes: lineNotes.map((note) => trimNote(note, 180)),
       interpretation,
+      participants: compactParticipants(participants, 120),
+      sessionCast,
+      metricsV2,
     });
   }
   return JSON.parse(packed) as {
     lineNotes: HistoryLineNote[];
     interpretation: HistoryInterpretation | null;
+    participants: Array<Record<string, unknown>> | null;
+    sessionCast: Array<Record<string, unknown>> | null;
+    metricsV2: Record<string, unknown> | null;
   };
+}
+
+function compactParticipants(
+  rows: Array<Record<string, unknown>> | null,
+  tipMax: number,
+): Array<Record<string, unknown>> | null {
+  if (!rows?.length) return null;
+  return rows.slice(0, 12).map((row) => {
+    const notes = Array.isArray(row.lineNotes)
+      ? (row.lineNotes as HistoryLineNote[]).slice(0, 40).map((note) => trimNote(note, tipMax))
+      : [];
+    const interpretation = trimInterpretation(
+      (row.interpretation as HistoryInterpretation | null | undefined) ?? null,
+      tipMax,
+    );
+    return {
+      ...row,
+      lineNotes: notes,
+      interpretation,
+      feedback:
+        typeof row.feedback === "string" ? row.feedback.slice(0, 800) : (row.feedback ?? undefined),
+    };
+  });
 }
 
 function trimNote(note: HistoryLineNote, max: number): HistoryLineNote {

@@ -1,6 +1,7 @@
 /** Exportación de reportes de ensayo a PDF (impresión del navegador). */
 
 import type { MetricBarView } from "@/lib/metrics-display";
+import { buildMetricBars } from "@/lib/metrics-display";
 import type { LocalRehearsalReport } from "@/lib/rehearsal-runtime";
 import { feedbackNotesOriginLine } from "@/lib/ai/feedback-label";
 
@@ -68,19 +69,20 @@ function detailMap(
   return map;
 }
 
-function buildReportHtml(ctx: ExportReportContext, basename: string) {
-  const report = ctx.report;
-  const rhythmByLine = detailMap(report.metricsV2?.rhythm?.details);
-  const notesOrigin = feedbackNotesOriginLine(report.feedbackSource);
-
-  const metricsRows = ctx.metricBars
+function metricsTableRows(bars: MetricBarView[]) {
+  return bars
     .map((bar) => {
       const note = bar.detail ? escapeHtml(bar.detail) : "—";
       return `<tr><td>${escapeHtml(bar.label)}</td><td>${escapeHtml(bar.display)}</td><td>${note}</td></tr>`;
     })
     .join("");
+}
 
-  const lineBlocks = (report.lineNotes ?? [])
+function lineNoteBlocks(
+  notes: NonNullable<LocalRehearsalReport["lineNotes"]>,
+  rhythmByLine: Map<string, Record<string, unknown>>,
+) {
+  return notes
     .map((note) => {
       const rhythm = rhythmByLine.get(note.lineId);
       const coincidencia =
@@ -111,6 +113,18 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
       </article>`;
     })
     .join("");
+}
+
+function buildReportHtml(ctx: ExportReportContext, basename: string) {
+  const report = ctx.report;
+  const rhythmByLine = detailMap(report.metricsV2?.rhythm?.details);
+  const notesOrigin = feedbackNotesOriginLine(report.feedbackSource);
+  const participants = report.participants?.length ? report.participants : null;
+  const isGroup = Boolean(participants && participants.length >= 2);
+
+  const metricsRows = metricsTableRows(ctx.metricBars);
+
+  const lineBlocks = lineNoteBlocks(report.lineNotes ?? [], rhythmByLine);
 
   const adviceBlocks = (report.interpretation?.lines ?? [])
     .map((line) => {
@@ -122,6 +136,40 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
       </article>`;
     })
     .join("");
+
+  const castLine = isGroup
+    ? participants!
+        .map((p) => `${p.participantName} (${p.characterNames.join(", ") || "sin personaje"})`)
+        .join(" · ")
+    : ctx.characterName || report.characterName;
+
+  const participantSections = isGroup
+    ? participants!
+        .map((person) => {
+          const bars = buildMetricBars({
+            mode: report.mode,
+            memorization: person.memorization,
+            clarity: person.clarity,
+            expression: person.expression,
+            rhythm: person.rhythm,
+            projection: person.projection,
+            metricsV2: person.metricsV2,
+          });
+          const personRhythm = detailMap(person.metricsV2?.rhythm?.details);
+          const notesHtml = lineNoteBlocks(person.lineNotes ?? [], personRhythm);
+          return `<section class="participant">
+  <h2>${escapeHtml(person.participantName)} · ${escapeHtml(person.characterNames.join(", ") || "Sin personaje")} · ${person.score}%</h2>
+  <table>
+    <thead><tr><th>Métrica</th><th>Valor</th><th>Estado / nota</th></tr></thead>
+    <tbody>${metricsTableRows(bars)}</tbody>
+  </table>
+  <p><strong>Notas:</strong> ${escapeHtml(person.feedback || "Sin notas.")}</p>
+  <h3>Líneas de ${escapeHtml(person.participantName)}</h3>
+  ${notesHtml || "<p>Sin líneas registradas.</p>"}
+</section>`;
+        })
+        .join("\n")
+    : "";
 
   return `<!DOCTYPE html>
 <html lang="es">
@@ -156,6 +204,7 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
       page-break-inside: avoid;
       break-inside: avoid;
     }
+    .participant { page-break-inside: avoid; margin-bottom: 20px; }
     .progress span { display: inline-block; margin-right: 16px; }
     @media print {
       body { padding: 0; background: #fff; color: #000; }
@@ -169,13 +218,19 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
   <div class="meta">
     <p><strong>Obra:</strong> ${escapeHtml(report.scriptTitle)}</p>
     <p><strong>Escena:</strong> ${escapeHtml(report.sceneTitle)}</p>
-    <p><strong>Personaje:</strong> ${escapeHtml(ctx.characterName || report.characterName)}</p>
+    <p><strong>${isGroup ? "Elenco" : "Personaje"}:</strong> ${escapeHtml(castLine)}</p>
     <p><strong>Fecha:</strong> ${escapeHtml(ctx.dateLabel)}</p>
     <p><strong>Modo:</strong> ${escapeHtml(ctx.modeLabel)}</p>
     <p><strong>Realismo:</strong> ${escapeHtml(ctx.difficultyLabel)}</p>
   </div>
 
-  <h2>Métricas</h2>
+  ${
+    isGroup
+      ? `<h2>Promedio del elenco</h2>
+  <p><strong>Puntaje general:</strong> ${report.score}%</p>
+  <p>La proyección no se evalúa en ensayo en grupo.</p>
+  ${participantSections}`
+      : `<h2>Métricas</h2>
   <table>
     <thead><tr><th>Métrica</th><th>Valor</th><th>Estado / nota</th></tr></thead>
     <tbody>${metricsRows}</tbody>
@@ -200,6 +255,7 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
   ${
     adviceBlocks ||
     `<p>${escapeHtml(report.interpretation?.notice || "Sin consejos de interpretación.")}</p>`
+  }`
   }
 </body>
 </html>`;

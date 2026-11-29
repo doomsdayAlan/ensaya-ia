@@ -305,12 +305,15 @@ export function buildMetricBars(input: {
   const projection: MetricBarView = (() => {
     if (m?.projection) {
       if (m.projection.value == null) {
+        const groupSkip = (m.projection.motivo ?? "").toLowerCase().includes("ensayo en grupo");
         return {
           key: "projection",
           label: "Proyeccion",
           value: null,
-          display: statusLabel(m.projection.status, m.projection.motivo) || "Sin evaluar",
-          detail: m.projection.motivo ?? null,
+          display: groupSkip
+            ? "No se evalúa en ensayo en grupo"
+            : statusLabel(m.projection.status, m.projection.motivo) || "Sin evaluar",
+          detail: groupSkip ? "ensayo en grupo" : (m.projection.motivo ?? null),
           showBar: false,
         };
       }

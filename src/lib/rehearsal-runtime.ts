@@ -12,6 +12,8 @@ import { LEGACY_STORAGE } from "@/lib/legacy-migration";
 import { consolidateScriptLines } from "@/lib/consolidate-script-lines";
 import { compactHistoryDetail } from "@/lib/history-detail";
 import type { SessionCastMember } from "@/lib/session-cast";
+import type { ParticipantReport } from "@/lib/participant-metrics";
+export type { ParticipantReport } from "@/lib/participant-metrics";
 import {
   getScriptSetup,
   getScripts,
@@ -139,6 +141,10 @@ export type LocalRehearsalReport = {
     interpretationMode?: "consejos" | "rubrica" | string | null;
   } | null;
   lineNotes?: RehearsalLineNote[];
+  /** Elenco presencial de la sesión (compatible: ausente en reportes viejos). */
+  sessionCast?: SessionCastMember[] | null;
+  /** Métricas y notas por participante cuando hay 2+ humanos. */
+  participants?: ParticipantReport[] | null;
   interpretation?: {
     disclaimer: string;
     notice: string | null;
@@ -210,6 +216,9 @@ type StoredHistoryEntry = RehearsalSummary & {
   feedbackSource?: string | null;
   feedbackModel?: string | null;
   feedbackReason?: string | null;
+  metricsV2?: LocalRehearsalReport["metricsV2"];
+  sessionCast?: LocalRehearsalReport["sessionCast"];
+  participants?: LocalRehearsalReport["participants"];
 };
 
 function readHistory() {
@@ -241,31 +250,44 @@ export function getLocalHistoryById(id: string): RehearsalSummary | null {
 export function loadReportFromHistoryId(id: string): LocalRehearsalReport | null {
   const row = getLocalHistoryById(id);
   if (!row) return null;
+  const detail = row as RehearsalSummary & {
+    feedbackSource?: string;
+    feedbackModel?: string | null;
+    feedbackReason?: string | null;
+    metricsV2?: LocalRehearsalReport["metricsV2"];
+    lineNotes?: LocalRehearsalReport["lineNotes"];
+    sessionCast?: LocalRehearsalReport["sessionCast"];
+    participants?: LocalRehearsalReport["participants"];
+    interpretation?: LocalRehearsalReport["interpretation"];
+  };
   const report: LocalRehearsalReport = {
-    scriptTitle: row.script?.title ?? "Sin libreto",
-    sceneTitle: row.scene?.title ?? "Sin escena",
-    sceneLocation: row.scene?.location ?? row.scene?.description ?? null,
-    characterName: row.selectedCharacter?.name ?? "Actor",
-    mode: row.mode,
-    aiDifficulty: row.ai_difficulty ?? 50,
-    startedAt: row.started_at,
-    endedAt: row.ended_at ?? row.updated_at,
-    completedLines: row.completed_lines ?? 0,
-    totalLines: row.total_lines ?? 0,
-    skippedLines: row.skipped_lines ?? 0,
-    repeatedLines: row.repeated_lines ?? 0,
-    memorization: row.memorization_score ?? 0,
-    clarity: row.clarity_score ?? 0,
-    expression: row.expression_score ?? 0,
-    rhythm: row.rhythm_score ?? 0,
-    projection: row.projection_score ?? 0,
-    score: row.score ?? 0,
-    feedback: row.feedback_summary ?? "Sin retroalimentacion guardada.",
-    feedbackSource: row.feedbackSource === "gemini" ? "gemini" : "local",
-    feedbackModel: row.feedbackModel ?? null,
-    feedbackReason: row.feedbackReason ?? null,
-    lineNotes: row.lineNotes,
-    interpretation: row.interpretation ?? null,
+    scriptTitle: detail.script?.title ?? "Sin libreto",
+    sceneTitle: detail.scene?.title ?? "Sin escena",
+    sceneLocation: detail.scene?.location ?? detail.scene?.description ?? null,
+    characterName: detail.selectedCharacter?.name ?? "Actor",
+    mode: detail.mode,
+    aiDifficulty: detail.ai_difficulty ?? 50,
+    startedAt: detail.started_at,
+    endedAt: detail.ended_at ?? detail.updated_at,
+    completedLines: detail.completed_lines ?? 0,
+    totalLines: detail.total_lines ?? 0,
+    skippedLines: detail.skipped_lines ?? 0,
+    repeatedLines: detail.repeated_lines ?? 0,
+    memorization: detail.memorization_score ?? 0,
+    clarity: detail.clarity_score ?? 0,
+    expression: detail.expression_score ?? 0,
+    rhythm: detail.rhythm_score ?? 0,
+    projection: detail.projection_score ?? 0,
+    score: detail.score ?? 0,
+    feedback: detail.feedback_summary ?? "Sin retroalimentacion guardada.",
+    feedbackSource: detail.feedbackSource === "gemini" ? "gemini" : "local",
+    feedbackModel: detail.feedbackModel ?? null,
+    feedbackReason: detail.feedbackReason ?? null,
+    metricsV2: detail.metricsV2 ?? null,
+    lineNotes: detail.lineNotes,
+    sessionCast: detail.sessionCast ?? null,
+    participants: detail.participants ?? null,
+    interpretation: detail.interpretation ?? null,
   };
   writeJson(sessionStorage, REPORT_KEY, report);
   return report;
@@ -335,7 +357,13 @@ function appendLocalHistory(report: LocalRehearsalReport, context?: ReportContex
     },
     selectedCharacter: context?.selectedCharacter ?? null,
   };
-  const detail = compactHistoryDetail(report);
+  const detail = compactHistoryDetail({
+    lineNotes: report.lineNotes,
+    interpretation: report.interpretation ?? null,
+    participants: report.participants as Array<Record<string, unknown>> | null | undefined,
+    sessionCast: report.sessionCast as Array<Record<string, unknown>> | null | undefined,
+    metricsV2: report.metricsV2 as Record<string, unknown> | null | undefined,
+  });
   const entry: StoredHistoryEntry = {
     ...summary,
     lineNotes: detail.lineNotes,
@@ -343,6 +371,11 @@ function appendLocalHistory(report: LocalRehearsalReport, context?: ReportContex
     feedbackSource: report.feedbackSource === "gemini" ? "gemini" : "local",
     feedbackModel: report.feedbackModel ?? null,
     feedbackReason: report.feedbackReason ?? null,
+    metricsV2: (detail.metricsV2 as LocalRehearsalReport["metricsV2"]) ?? report.metricsV2 ?? null,
+    sessionCast:
+      (detail.sessionCast as LocalRehearsalReport["sessionCast"]) ?? report.sessionCast ?? null,
+    participants:
+      (detail.participants as LocalRehearsalReport["participants"]) ?? report.participants ?? null,
   };
   writeJson(
     localStorage,
