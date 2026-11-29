@@ -59,7 +59,9 @@ class VoiceSelectBoundary extends Component<
     if (this.state.failed) {
       return (
         <div>
-          <p className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase">Voz</p>
+          <p className="block text-[10px] leading-normal tracking-[0.15em] text-muted-foreground uppercase">
+            Voz
+          </p>
           <p className="mt-1 flex h-9 w-full items-center rounded-lg border border-input bg-surface px-2.5 text-xs text-foreground">
             {this.props.fallbackLabel}
           </p>
@@ -1021,7 +1023,7 @@ function ConfigEnsayo() {
                       </button>
                       {isGroupMode ? (
                         <label className="block min-w-[120px]">
-                          <span className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase">
+                          <span className="block text-[10px] leading-normal tracking-[0.15em] text-muted-foreground uppercase">
                             Interpreta
                           </span>
                           <select
@@ -1366,7 +1368,9 @@ function MiniValue({
 }) {
   return (
     <div>
-      <div className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase">{label}</div>
+      <div className="text-[10px] leading-normal tracking-[0.15em] text-muted-foreground uppercase">
+        {label}
+      </div>
       <div className="mt-1 flex h-9 w-full items-center justify-between rounded-lg border border-input bg-surface px-2.5 text-xs text-foreground">
         <span className="flex items-center gap-1.5">
           {value} {icon}

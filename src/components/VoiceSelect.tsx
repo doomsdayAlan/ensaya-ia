@@ -65,7 +65,7 @@ export function VoiceSelect({
     <div>
       <label
         htmlFor={fieldId}
-        className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase"
+        className="block text-[10px] leading-normal tracking-[0.15em] text-muted-foreground uppercase"
       >
         {label}
       </label>
