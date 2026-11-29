@@ -1901,7 +1901,6 @@ function LineCard({
             >
               "{line.text}"
             </p>
-            {line.cue && <div className="text-xs text-primary/80 text-right mt-2">{line.cue}</div>}
           </>
         ) : (
           <p className="text-sm text-muted-foreground">
