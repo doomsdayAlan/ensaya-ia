@@ -56,6 +56,7 @@ import {
   effectiveMatchDifficulty,
   evaluateSpokenLine,
   listenForLine,
+  normalizeSpeech,
   resolveRehearsalVoice,
   scoreRehearsal,
   speakLine,
@@ -199,6 +200,11 @@ function Ensayo() {
   const lineNotesRef = useRef<RehearsalLineNote[]>([]);
   const failedLineIdRef = useRef<string | null>(null);
   const finalEvalTimerRef = useRef<number | null>(null);
+  /** Interinos de líneas cortas: Chrome a menudo no entrega resultado final. */
+  const interimEvalTimerRef = useRef<number | null>(null);
+  const interimTextRef = useRef("");
+  /** Aviso si una línea corta no recibe ningún STT en ~6 s. */
+  const shortLineHintTimerRef = useRef<number | null>(null);
   const accumulatedFinalRef = useRef("");
   const playbackAudioRef = useRef<HTMLAudioElement | null>(null);
   const playbackTimerRef = useRef<number | null>(null);
@@ -607,12 +613,25 @@ function Ensayo() {
     }
   };
 
+  const clearShortLineTimers = () => {
+    if (interimEvalTimerRef.current != null) {
+      window.clearTimeout(interimEvalTimerRef.current);
+      interimEvalTimerRef.current = null;
+    }
+    if (shortLineHintTimerRef.current != null) {
+      window.clearTimeout(shortLineHintTimerRef.current);
+      shortLineHintTimerRef.current = null;
+    }
+    interimTextRef.current = "";
+  };
+
   const stopListen = () => {
     listenGenerationRef.current += 1;
     if (finalEvalTimerRef.current != null) {
       window.clearTimeout(finalEvalTimerRef.current);
       finalEvalTimerRef.current = null;
     }
+    clearShortLineTimers();
     accumulatedFinalRef.current = "";
     listenRef.current?.stop();
     listenRef.current = null;
@@ -1678,14 +1697,56 @@ function Ensayo() {
       void startTake(currentLine?.id);
       accumulatedFinalRef.current = "";
       const generation = listenGenerationRef.current;
+      const expectedNormalized = normalizeSpeech(currentLine.text);
+      const expectedWords = expectedNormalized.split(/\s+/).filter(Boolean);
+      const isShortLine = expectedWords.length <= 2 || expectedNormalized.length <= 12;
+      if (isShortLine) {
+        shortLineHintTimerRef.current = window.setTimeout(() => {
+          shortLineHintTimerRef.current = null;
+          if (generation !== listenGenerationRef.current || isPausedRef.current) return;
+          setConnectionStatus(
+            "Línea muy corta: repítela un poco más fuerte o escríbela y pulsa Enter.",
+          );
+        }, 6000);
+      }
+      const clearShortLineHint = () => {
+        if (shortLineHintTimerRef.current != null) {
+          window.clearTimeout(shortLineHintTimerRef.current);
+          shortLineHintTimerRef.current = null;
+        }
+      };
       const handle = listenForLine({
         onTranscript: (text, isFinal) => {
           if (generation !== listenGenerationRef.current || isPausedRef.current) return;
-          // Interinos solo actualizan el teleprompter.
+          clearShortLineHint();
+          // Interinos: en líneas cortas Chrome a menudo no entrega final; evaluar tras pausa.
           if (!isFinal) {
             setTranscript(text);
+            if (isShortLine && text.trim()) {
+              interimTextRef.current = text;
+              if (interimEvalTimerRef.current != null) {
+                window.clearTimeout(interimEvalTimerRef.current);
+              }
+              interimEvalTimerRef.current = window.setTimeout(() => {
+                interimEvalTimerRef.current = null;
+                if (generation !== listenGenerationRef.current || isPausedRef.current) return;
+                const attempt = interimTextRef.current.trim();
+                if (!attempt) return;
+                const verdict = evaluateSpokenLine(attempt, currentLine.text, matchDifficulty);
+                // Solo avanza si acepta; un interino rechazado no cuenta como fallo/repetición.
+                if (verdict.accepted) {
+                  applySpokenText(attempt);
+                }
+              }, 900);
+            }
             return;
           }
+          // Final cancela el atajo de interinos; el flujo largo no cambia.
+          if (interimEvalTimerRef.current != null) {
+            window.clearTimeout(interimEvalTimerRef.current);
+            interimEvalTimerRef.current = null;
+          }
+          interimTextRef.current = "";
           // Cuenta todo resultado final, también si luego no coincide con la línea.
           finalTranscriptCountRef.current += 1;
           // Acumula pedazos finales de la misma linea y evalua tras una pausa,
@@ -1718,6 +1779,7 @@ function Ensayo() {
           window.clearTimeout(finalEvalTimerRef.current);
           finalEvalTimerRef.current = null;
         }
+        clearShortLineTimers();
         handle?.stop();
         setIsListening(false);
         stopTake();
