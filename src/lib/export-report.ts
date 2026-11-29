@@ -202,14 +202,14 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
   <meta charset="utf-8" />
   <title>${escapeHtml(basename)}</title>
   <style>
-    @page { margin: 16mm; }
+    @page { margin: 20mm; }
     * { box-sizing: border-box; }
     body {
       font-family: "Segoe UI", Tahoma, sans-serif;
       color: #111;
       background: #fff;
       margin: 0;
-      padding: 24px;
+      padding: 20mm;
       line-height: 1.45;
       font-size: 12pt;
     }
@@ -232,7 +232,8 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
     .participant { page-break-inside: avoid; margin-bottom: 20px; }
     .progress span { display: inline-block; margin-right: 16px; }
     @media print {
-      body { padding: 0; background: #fff; color: #000; }
+      /* No padding: 0: si el diálogo ignora @page, el body sigue dando ~20 mm. */
+      body { padding: 20mm; margin: 0; background: #fff; color: #000; }
       .line, tr, h2, h3 { page-break-inside: avoid; break-inside: avoid; }
       a { color: inherit; text-decoration: none; }
     }
