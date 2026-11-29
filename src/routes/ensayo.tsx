@@ -1726,7 +1726,9 @@ function Ensayo() {
 
     setMicArmed(false);
     const character = currentLine.character;
-    const savedUrl = !isPresencial ? groupAudioUrls[currentLine.id] : undefined;
+    // Solo en grupo remoto: reproducir la toma del compañero. En Individual / Lectura /
+    // presencial siempre speakLine con la voz elegida (Azure o navegador).
+    const savedUrl = isGrupoMode && !isPresencial ? groupAudioUrls[currentLine.id] : undefined;
     const emotionHint =
       suggestEmotions && character?.base_emotion ? ` · emocion: ${character.base_emotion}` : "";
     setConnectionStatus(
@@ -1784,6 +1786,7 @@ function Ensayo() {
     multiHuman,
     micArmed,
     isPresencial,
+    isGrupoMode,
     isLecturaMode,
     preferredVoice,
     suggestEmotions,
