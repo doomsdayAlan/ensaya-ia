@@ -2,6 +2,7 @@
 
 import type { MetricBarView } from "@/lib/metrics-display";
 import { buildMetricBars } from "@/lib/metrics-display";
+import { notesForScoredReport } from "@/lib/participant-metrics";
 import type { LocalRehearsalReport } from "@/lib/rehearsal-runtime";
 import { feedbackNotesOriginLine } from "@/lib/ai/feedback-label";
 
@@ -124,11 +125,12 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
 
   const metricsRows = metricsTableRows(ctx.metricBars);
 
-  const lineBlocks = lineNoteBlocks(report.lineNotes ?? [], rhythmByLine);
+  const scoredNotes = notesForScoredReport(report.lineNotes ?? [], report.mode);
+  const lineBlocks = lineNoteBlocks(scoredNotes, rhythmByLine);
 
   const adviceBlocks = (report.interpretation?.lines ?? [])
     .map((line) => {
-      const note = (report.lineNotes ?? []).find((n) => n.lineId === line.lineId);
+      const note = scoredNotes.find((n) => n.lineId === line.lineId);
       return `<article class="line">
         <h3>${escapeHtml(note?.text ?? "Línea del ensayo")}</h3>
         <p><strong>Emoción esperada:</strong> ${escapeHtml(line.expectedEmotion)}</p>
@@ -143,6 +145,27 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
         .join(" · ")
     : ctx.characterName || report.characterName;
 
+  function interpretationBlocks(
+    interpretation: LocalRehearsalReport["interpretation"],
+    notes: NonNullable<LocalRehearsalReport["lineNotes"]>,
+  ) {
+    if (!interpretation) return "";
+    const linesHtml = (interpretation.lines ?? [])
+      .map((line) => {
+        const note = notes.find((n) => n.lineId === line.lineId);
+        return `<article class="line">
+        <h3>${escapeHtml(note?.text ?? "Línea del ensayo")}</h3>
+        <p><strong>Emoción esperada:</strong> ${escapeHtml(line.expectedEmotion)}</p>
+        <p>${escapeHtml(line.tips || "Sin consejo.")}</p>
+      </article>`;
+      })
+      .join("");
+    return `<h3>Consejos de interpretación</h3>
+  <p>${escapeHtml(interpretation.disclaimer || "")}</p>
+  ${interpretation.notice ? `<p>${escapeHtml(interpretation.notice)}</p>` : ""}
+  ${linesHtml || `<p>${escapeHtml(interpretation.notice || "Sin consejos de interpretación.")}</p>`}`;
+  }
+
   const participantSections = isGroup
     ? participants!
         .map((person) => {
@@ -156,7 +179,8 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
             metricsV2: person.metricsV2,
           });
           const personRhythm = detailMap(person.metricsV2?.rhythm?.details);
-          const notesHtml = lineNoteBlocks(person.lineNotes ?? [], personRhythm);
+          const personNotes = person.lineNotes ?? [];
+          const notesHtml = lineNoteBlocks(personNotes, personRhythm);
           return `<section class="participant">
   <h2>${escapeHtml(person.participantName)} · ${escapeHtml(person.characterNames.join(", ") || "Sin personaje")} · ${person.score}%</h2>
   <table>
@@ -166,6 +190,7 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
   <p><strong>Notas:</strong> ${escapeHtml(person.feedback || "Sin notas.")}</p>
   <h3>Líneas de ${escapeHtml(person.participantName)}</h3>
   ${notesHtml || "<p>Sin líneas registradas.</p>"}
+  ${interpretationBlocks(person.interpretation ?? null, personNotes)}
 </section>`;
         })
         .join("\n")

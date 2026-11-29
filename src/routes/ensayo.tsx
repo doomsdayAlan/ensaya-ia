@@ -1009,16 +1009,8 @@ function Ensayo() {
       feedbackSource = participantsReports.some((p) => p.feedbackSource === "gemini")
         ? "gemini"
         : "local";
-      interpretation = first?.interpretation
-        ? {
-            disclaimer: first.interpretation.disclaimer,
-            notice: first.interpretation.notice,
-            source: first.interpretation.source ?? "template",
-            model: first.interpretation.model ?? null,
-            reason: first.interpretation.reason ?? null,
-            lines: first.interpretation.lines,
-          }
-        : null;
+      // La interpretación va por participante (person.interpretation); no copiar solo la del primero.
+      interpretation = null;
     } else {
       // Ensayo individual (o lectura): flujo previo, con Proyección normal.
       const scored = isLectura

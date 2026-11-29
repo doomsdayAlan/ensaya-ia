@@ -59,6 +59,23 @@ export function notesForParticipant(notes: RehearsalLineNote[], participantName:
   );
 }
 
+/**
+ * Notas del usuario/humano (tienen participantName).
+ * Las de la voz IA se guardan con participantName null y no se muestran en el reporte puntuado.
+ */
+export function humanParticipantNotes(notes: RehearsalLineNote[] | null | undefined) {
+  return (notes ?? []).filter((note) => Boolean(note.participantName?.trim()));
+}
+
+/** Desglose para UI/PDF: en lectura se deja la escena; en ensayo puntuado se oculta la voz IA. */
+export function notesForScoredReport(
+  notes: RehearsalLineNote[] | null | undefined,
+  mode?: string | null,
+) {
+  if ((mode ?? "").toLowerCase() === "lectura") return notes ?? [];
+  return humanParticipantNotes(notes);
+}
+
 export function acceptedScoresFromNotes(notes: RehearsalLineNote[]) {
   return notes
     .filter(

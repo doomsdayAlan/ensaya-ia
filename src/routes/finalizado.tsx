@@ -32,6 +32,7 @@ import {
   type LocalRehearsalReport,
 } from "@/lib/rehearsal-runtime";
 import { buildMetricBars, overallFromBars } from "@/lib/metrics-display";
+import { notesForScoredReport } from "@/lib/participant-metrics";
 
 export const Route = createFileRoute("/finalizado")({
   component: Finalizado,
@@ -150,7 +151,9 @@ function Finalizado() {
     Array.isArray((report as { highlights?: unknown }).highlights)
       ? (report as { highlights: { id: string; event_time: string; note: string }[] }).highlights
       : [];
-  const lineNotes = localReport?.lineNotes ?? [];
+  const allLineNotes = localReport?.lineNotes ?? [];
+  // Solo líneas humanas (participantName); voz IA fuera. Lectura: escena completa.
+  const lineNotes = notesForScoredReport(allLineNotes, modeEarly);
   const rhythmDetailByLine = new Map<string, Record<string, unknown>>();
   for (const row of localReport?.metricsV2?.rhythm?.details ?? []) {
     const lineId = typeof row.lineId === "string" ? row.lineId : "";
@@ -566,7 +569,9 @@ function Finalizado() {
               <p className="text-xs text-muted-foreground mt-1">
                 {reviewPanel === "errors"
                   ? "Omisiones, líneas no alcanzadas, baja coincidencia e intentos fallidos."
-                  : `${scriptTitle} · ${sceneTitle} · ${characterName ?? "Actor"}`}
+                  : isGroupReport
+                    ? `${scriptTitle} · ${sceneTitle} · por participante`
+                    : `${scriptTitle} · ${sceneTitle} · ${characterName ?? "Actor"}`}
               </p>
             </div>
             <button
@@ -577,70 +582,177 @@ function Finalizado() {
               Cerrar
             </button>
           </div>
-          {reviewPanel === "detail" && (
-            <div className="grid sm:grid-cols-5 gap-2 mb-4">
-              {metricBars.map((item) => (
-                <div key={item.key} className="rounded-lg border border-border/50 bg-surface p-3">
-                  <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
-                    {item.label}
+          {reviewPanel === "detail" && isGroupReport && participantBlocks ? (
+            <div className="space-y-6">
+              {participantBlocks.map((person) => {
+                const bars = buildMetricBars({
+                  mode: modeEarly,
+                  memorization: person.memorization,
+                  clarity: person.clarity,
+                  expression: person.expression,
+                  rhythm: person.rhythm,
+                  projection: person.projection,
+                  metricsV2: person.metricsV2,
+                });
+                const personRhythm = new Map<string, Record<string, unknown>>();
+                for (const row of person.metricsV2?.rhythm?.details ?? []) {
+                  const lineId = typeof row.lineId === "string" ? row.lineId : "";
+                  if (lineId) personRhythm.set(lineId, row);
+                }
+                const personNotes = person.lineNotes ?? [];
+                return (
+                  <div
+                    key={`detail-${person.participantName}`}
+                    className="border-t border-border/40 pt-4 first:border-t-0 first:pt-0"
+                  >
+                    <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
+                      <div>
+                        <h4 className="font-medium">{person.participantName}</h4>
+                        <p className="text-xs text-muted-foreground">
+                          {person.characterNames.join(", ") || "Sin personaje"}
+                        </p>
+                      </div>
+                      <div className="text-xl font-display text-primary">{person.score}%</div>
+                    </div>
+                    <div className="grid sm:grid-cols-5 gap-2 mb-4">
+                      {bars.map((item) => (
+                        <div
+                          key={`${person.participantName}-${item.key}`}
+                          className="rounded-lg border border-border/50 bg-surface p-3"
+                        >
+                          <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                            {item.label}
+                          </div>
+                          <div className="text-lg font-medium mt-1">{item.display}</div>
+                          {item.detail ? (
+                            <p className="mt-1 text-[10px] text-muted-foreground leading-snug">
+                              {item.detail}
+                            </p>
+                          ) : null}
+                        </div>
+                      ))}
+                    </div>
+                    {person.interpretation ? (
+                      <InterpretationDetail block={person.interpretation} notes={personNotes} />
+                    ) : null}
+                    {personNotes.length === 0 ? (
+                      <p className="text-sm text-muted-foreground">
+                        Sin líneas registradas para {person.participantName}.
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {personNotes.map((note) => (
+                          <div
+                            key={`${person.participantName}-${note.lineId}-${note.order}`}
+                            className="rounded-lg border border-border/50 bg-surface p-3 text-sm"
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground mb-1">
+                              <span>
+                                {note.order}. {note.characterName}
+                              </span>
+                              <span>
+                                {note.unreached
+                                  ? "No alcanzada"
+                                  : note.failed
+                                    ? `Intento ${note.attempt ?? 1} · ${Math.round((note.score ?? 0) * 100)}%`
+                                    : note.skipped
+                                      ? "Omitida"
+                                      : note.score === null
+                                        ? "Sin puntaje"
+                                        : `${Math.round(note.score * 100)}%`}
+                              </span>
+                            </div>
+                            <p className="text-foreground/90">{note.text}</p>
+                            {note.spoken ? (
+                              <p className="text-xs text-muted-foreground mt-1">
+                                Dijiste: “{note.spoken}”
+                              </p>
+                            ) : null}
+                            <p className="text-xs text-muted-foreground mt-1">
+                              {formatRhythmDetail(personRhythm.get(note.lineId)) ??
+                                "Ritmo · sin toma analizada de esta línea"}
+                            </p>
+                          </div>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                  <div className="text-lg font-medium mt-1">{item.display}</div>
-                  {item.detail ? (
-                    <p className="mt-1 text-[10px] text-muted-foreground leading-snug">
-                      {item.detail}
-                    </p>
-                  ) : null}
-                </div>
-              ))}
+                );
+              })}
             </div>
-          )}
-          {reviewPanel === "detail" && localReport?.interpretation ? (
-            <InterpretationDetail block={localReport.interpretation} notes={lineNotes} />
-          ) : null}
-          {(reviewPanel === "errors" ? errorNotes : lineNotes).length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {reviewPanel === "errors"
-                ? lineNotes.length
-                  ? "No hay líneas omitidas ni con baja coincidencia en este ensayo."
-                  : "Termina un ensayo nuevo para ver las líneas que puedes mejorar."
-                : "No hay detalle por línea en este reporte. Vuelve a ensayar para generar el desglose."}
-            </p>
           ) : (
-            <div className="space-y-2">
-              {(reviewPanel === "errors" ? errorNotes : lineNotes).map((note) => (
-                <div
-                  key={`${note.lineId}-${note.order}`}
-                  className="rounded-lg border border-border/50 bg-surface p-3 text-sm"
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground mb-1">
-                    <span>
-                      {note.order}. {note.characterName}
-                    </span>
-                    <span>
-                      {note.unreached
-                        ? "No alcanzada"
-                        : note.failed
-                          ? `Intento ${note.attempt ?? 1} · ${Math.round((note.score ?? 0) * 100)}%`
-                          : note.skipped
-                            ? "Omitida"
-                            : note.score === null
-                              ? "Sin puntaje"
-                              : `${Math.round(note.score * 100)}%`}
-                    </span>
-                  </div>
-                  <p className="text-foreground/90">{note.text}</p>
-                  {note.spoken ? (
-                    <p className="text-xs text-muted-foreground mt-1">Dijiste: “{note.spoken}”</p>
-                  ) : null}
-                  {reviewPanel === "detail" ? (
-                    <p className="text-xs text-muted-foreground mt-1">
-                      {formatRhythmDetail(rhythmDetailByLine.get(note.lineId)) ??
-                        "Ritmo · sin toma analizada de esta línea"}
-                    </p>
-                  ) : null}
+            <>
+              {reviewPanel === "detail" && (
+                <div className="grid sm:grid-cols-5 gap-2 mb-4">
+                  {metricBars.map((item) => (
+                    <div
+                      key={item.key}
+                      className="rounded-lg border border-border/50 bg-surface p-3"
+                    >
+                      <div className="text-[10px] uppercase tracking-wider text-muted-foreground">
+                        {item.label}
+                      </div>
+                      <div className="text-lg font-medium mt-1">{item.display}</div>
+                      {item.detail ? (
+                        <p className="mt-1 text-[10px] text-muted-foreground leading-snug">
+                          {item.detail}
+                        </p>
+                      ) : null}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              )}
+              {reviewPanel === "detail" && localReport?.interpretation ? (
+                <InterpretationDetail block={localReport.interpretation} notes={lineNotes} />
+              ) : null}
+              {(reviewPanel === "errors" ? errorNotes : lineNotes).length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  {reviewPanel === "errors"
+                    ? lineNotes.length
+                      ? "No hay líneas omitidas ni con baja coincidencia en este ensayo."
+                      : "Termina un ensayo nuevo para ver las líneas que puedes mejorar."
+                    : "No hay detalle por línea en este reporte. Vuelve a ensayar para generar el desglose."}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {(reviewPanel === "errors" ? errorNotes : lineNotes).map((note) => (
+                    <div
+                      key={`${note.lineId}-${note.order}`}
+                      className="rounded-lg border border-border/50 bg-surface p-3 text-sm"
+                    >
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground mb-1">
+                        <span>
+                          {note.order}. {note.characterName}
+                        </span>
+                        <span>
+                          {note.unreached
+                            ? "No alcanzada"
+                            : note.failed
+                              ? `Intento ${note.attempt ?? 1} · ${Math.round((note.score ?? 0) * 100)}%`
+                              : note.skipped
+                                ? "Omitida"
+                                : note.score === null
+                                  ? "Sin puntaje"
+                                  : `${Math.round(note.score * 100)}%`}
+                        </span>
+                      </div>
+                      <p className="text-foreground/90">{note.text}</p>
+                      {note.spoken ? (
+                        <p className="text-xs text-muted-foreground mt-1">
+                          Dijiste: “{note.spoken}”
+                        </p>
+                      ) : null}
+                      {reviewPanel === "detail" ? (
+                        <p className="text-xs text-muted-foreground mt-1">
+                          {formatRhythmDetail(rhythmDetailByLine.get(note.lineId)) ??
+                            "Ritmo · sin toma analizada de esta línea"}
+                        </p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
           )}
         </div>
       )}
