@@ -41,7 +41,13 @@ import {
   TERMS_VERSION,
   shouldRequestInterpretation,
 } from "@/lib/ai/interpretation";
-import { humanIdsFor, roleLabelFor, rolesForSession } from "@/lib/session-cast";
+import {
+  humanIdsFor,
+  isPresencialCast,
+  participantNamesInCast,
+  roleLabelFor,
+  rolesForSession,
+} from "@/lib/session-cast";
 import {
   buildFeedback,
   canUseSpeechRecognition,
@@ -211,6 +217,8 @@ function Ensayo() {
     return ref ? `${ref.nivelMedianaDbfs.toFixed(1)} dBFS` : null;
   });
   const [recordingReference, setRecordingReference] = useState(false);
+  /** En presencial (2+ humanos), el micrófono solo abre tras "Listo". */
+  const [micArmed, setMicArmed] = useState(false);
 
   const { data: latest, isLoading: rehearsalLoading } = useQuery({
     queryKey: ["latest-rehearsal-v2"],
@@ -261,12 +269,39 @@ function Ensayo() {
       }),
     [selectedCharacterId, activeConfig?.sessionCast],
   );
+  const isPresencial = isPresencialCast(activeConfig?.sessionCast);
+  const participantNames = useMemo(
+    () => participantNamesInCast(activeConfig?.sessionCast),
+    [activeConfig?.sessionCast],
+  );
+  const multiHuman = participantNames.length >= 2;
   const isMyTurn = Boolean(currentLine && currentLine.character_id === selectedCharacterId);
   const turnLabel = roleLabelFor(currentLine?.character_id, sessionRoles);
   const humanTurnLabel = turnLabel === "voz" ? null : turnLabel;
   const isHumanTurn = Boolean(humanTurnLabel);
+  const currentCharacterName = currentLine?.character?.name?.toUpperCase() ?? "PERSONAJE";
   const speechOk = canUseSpeechRecognition() && canUseSpeechSynthesis();
   const humanCharacterIds = useMemo(() => humanIdsFor(sessionRoles), [sessionRoles]);
+  const nextAfterCurrent = useMemo(() => {
+    for (let i = activeLineIndex + 1; i < lines.length; i += 1) {
+      const line = lines[i];
+      if (!line) continue;
+      const label = roleLabelFor(line.character_id, sessionRoles);
+      if (label !== "voz") {
+        return {
+          kind: "human" as const,
+          label,
+          characterName: line.character?.name ?? "Personaje",
+        };
+      }
+      return {
+        kind: "voice" as const,
+        label: "voz",
+        characterName: line.character?.name ?? "Voz",
+      };
+    }
+    return null;
+  }, [activeLineIndex, lines, sessionRoles]);
   const userLinesTotal = useMemo(
     () =>
       lines.filter((line) => line.character_id && humanCharacterIds.has(line.character_id)).length,
@@ -389,7 +424,8 @@ function Ensayo() {
 
   useEffect(() => {
     const sid = activeConfig?.scriptId ?? latest?.script_id;
-    if (!sid) {
+    // Ensayo presencial: no reproducir tomas viejas del grupo.
+    if (!sid || isPresencial) {
       setGroupAudioUrls({});
       return;
     }
@@ -416,7 +452,7 @@ function Ensayo() {
       cancelled = true;
       created.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [isGrupoMode, activeConfig?.scriptId, latest?.script_id, grupoId]);
+  }, [isGrupoMode, isPresencial, activeConfig?.scriptId, latest?.script_id, grupoId]);
 
   const scheduleTakeAnalysis = (input: {
     lineId: string;
@@ -428,6 +464,7 @@ function Ensayo() {
     turnOpenedAtMs: number | null;
     turnClosedAtMs: number;
     sessionId: string | null;
+    participantName?: string | null;
   }) => {
     // Fuera del camino crítico: no await aquí para no retrasar el avance.
     const job = (async () => {
@@ -444,6 +481,7 @@ function Ensayo() {
           analyzed,
           sourceBlob: input.blob,
           sessionId: input.sessionId,
+          participantName: input.participantName ?? null,
         });
         const userId = await getCurrentUserId();
         if (!userId) return;
@@ -481,8 +519,11 @@ function Ensayo() {
     if (!blob?.size || !line.id) return;
     const sid = activeConfig?.scriptId ?? setup?.script?.id ?? latest?.script_id;
     if (!sid) return;
-    let resolvedGrupoId = isGrupoMode ? grupoId : INDIVIDUAL_TAKE_GROUP;
-    if (isGrupoMode && !resolvedGrupoId) {
+    const participantName = roleLabelFor(line.character_id, sessionRoles);
+    const resolvedParticipant =
+      participantName !== "voz" ? participantName : (humanTurnLabel ?? null);
+    let resolvedGrupoId = isGrupoMode && !isPresencial ? grupoId : INDIVIDUAL_TAKE_GROUP;
+    if (isGrupoMode && !isPresencial && !resolvedGrupoId) {
       try {
         resolvedGrupoId = (await getGrupoParaScript(sid))?.grupoId ?? null;
       } catch {
@@ -502,6 +543,7 @@ function Ensayo() {
         lineId: line.id,
         characterId: line.character_id,
         characterName: line.character?.name ?? selectedCharacter?.name ?? "Actor",
+        participantName: resolvedParticipant,
         blob,
         durationSec: takeStartedAtRef.current
           ? Math.max(0, (Date.now() - takeStartedAtRef.current) / 1000)
@@ -509,12 +551,15 @@ function Ensayo() {
         takeId,
         sessionId,
       });
-      setGroupAudioUrls((prev) => {
-        const next = { ...prev };
-        if (prev[line.id]) URL.revokeObjectURL(prev[line.id]);
-        next[line.id] = saved.audioUrl;
-        return next;
-      });
+      // Presencial: no acumular tomas viejas para reproducir en voz.
+      if (!isPresencial) {
+        setGroupAudioUrls((prev) => {
+          const next = { ...prev };
+          if (prev[line.id]) URL.revokeObjectURL(prev[line.id]);
+          next[line.id] = saved.audioUrl;
+          return next;
+        });
+      }
       scheduleTakeAnalysis({
         lineId: line.id,
         blob,
@@ -525,6 +570,7 @@ function Ensayo() {
         turnOpenedAtMs: turnOpenedAtMsRef.current,
         turnClosedAtMs,
         sessionId,
+        participantName: resolvedParticipant,
       });
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
@@ -562,6 +608,7 @@ function Ensayo() {
     },
   ) => {
     if (!line) return;
+    const participant = roleLabelFor(line.character_id, sessionRoles);
     lineNotesRef.current.push({
       lineId: line.id,
       order: lineNotesRef.current.length + 1,
@@ -573,6 +620,7 @@ function Ensayo() {
       attempt: opts?.attempt ?? null,
       failed: Boolean(opts?.failed),
       unreached: Boolean(opts?.unreached),
+      participantName: participant !== "voz" ? participant : null,
     });
   };
 
@@ -1165,11 +1213,18 @@ function Ensayo() {
         );
         return;
       }
-      setConnectionStatus(
+      const passMicStatus =
         humanTurnLabel === "Tú"
           ? "Tu turno. Di la línea en voz alta."
-          : `Turno de ${turnLabel}. Pasa el micrófono.`,
-      );
+          : `Turno de ${humanTurnLabel} (${currentCharacterName}). Pasa el micrófono.`;
+      // Con 2+ humanos: esperar "Listo" antes de abrir micrófono y reconocimiento.
+      if (multiHuman && !micArmed) {
+        setConnectionStatus(passMicStatus);
+        stopListen();
+        setIsListening(false);
+        return;
+      }
+      setConnectionStatus(passMicStatus);
       stopListen();
       void startTake(currentLine?.id);
       accumulatedFinalRef.current = "";
@@ -1220,8 +1275,9 @@ function Ensayo() {
       };
     }
 
+    setMicArmed(false);
     const character = currentLine.character;
-    const savedUrl = groupAudioUrls[currentLine.id];
+    const savedUrl = !isPresencial ? groupAudioUrls[currentLine.id] : undefined;
     const emotionHint =
       suggestEmotions && character?.base_emotion ? ` · emocion: ${character.base_emotion}` : "";
     setConnectionStatus(
@@ -1245,7 +1301,6 @@ function Ensayo() {
           emotion: character?.base_emotion,
           applyEmotion: suggestEmotions,
         });
-
     void playback
       .then(() => {
         if (cancelled) return;
@@ -1277,11 +1332,18 @@ function Ensayo() {
     currentLine?.id,
     isHumanTurn,
     humanTurnLabel,
+    multiHuman,
+    micArmed,
+    isPresencial,
     isLecturaMode,
     preferredVoice,
     suggestEmotions,
     useProfileVoiceForAll,
   ]);
+
+  useEffect(() => {
+    setMicArmed(false);
+  }, [activeLineIndex, currentLine?.id]);
 
   useEffect(() => {
     return () => {
@@ -1349,6 +1411,7 @@ function Ensayo() {
     repeatedRef.current = 0;
     lineNotesRef.current = [];
     failedLineIdRef.current = null;
+    setMicArmed(false);
 
     if (isLecturaMode) {
       if (typeof window !== "undefined") {
@@ -1392,9 +1455,29 @@ function Ensayo() {
     stopPlaybackAudio();
     setIsSpeaking(false);
     setTranscript("");
-    repeatedRef.current += 1;
+    setMicArmed(false);
     failedLineIdRef.current = null;
-    setActiveLineIndex((prev) => Math.max(0, prev - 1));
+    const prevIndex = Math.max(0, activeLineIndex - 1);
+    const target = lines[prevIndex];
+    // No contar repetición al retroceder desde una línea de la voz.
+    if (isHumanTurn) {
+      repeatedRef.current += 1;
+    }
+    if (target?.character_id && humanCharacterIds.has(target.character_id)) {
+      const hadAccepted = lineNotesRef.current.some(
+        (note) =>
+          note.lineId === target.id &&
+          typeof note.score === "number" &&
+          !note.failed &&
+          !note.skipped &&
+          !note.unreached,
+      );
+      lineNotesRef.current = lineNotesRef.current.filter((note) => note.lineId !== target.id);
+      if (hadAccepted && scoresRef.current.length > 0) {
+        scoresRef.current.pop();
+      }
+    }
+    setActiveLineIndex(prevIndex);
   };
 
   const handleReset = () => {
@@ -1410,6 +1493,8 @@ function Ensayo() {
     repeatedRef.current = 0;
     lineNotesRef.current = [];
     failedLineIdRef.current = null;
+    setMicArmed(false);
+    if (isPresencial) setGroupAudioUrls({});
     setActiveLineIndex(0);
     setTranscript("");
     setTypedLine("");
@@ -1482,14 +1567,26 @@ function Ensayo() {
             {setup?.scene?.location ?? setup?.scene?.description ?? "Escena lista para ensayar"}
           </div>
         </div>
-        <div className="flex items-center gap-2 ml-auto sm:ml-0">
-          <Crown className="w-5 h-5 text-primary" />
+        <div className="flex items-start gap-2 ml-auto sm:ml-0">
+          <Crown className="w-5 h-5 text-primary mt-0.5" />
           <div>
             <div className="text-[10px] tracking-[0.2em] text-muted-foreground uppercase">
               Interpretas
             </div>
-            <div className="text-sm">
-              {selectedCharacter ? `${selectedCharacter.name} (Tu)` : "Sin personaje"}
+            <div className="text-sm space-y-0.5">
+              {sessionRoles.length > 0 ? (
+                sessionRoles.map((role) => {
+                  const character = setup?.characters.find((item) => item.id === role.characterId);
+                  return (
+                    <div key={role.characterId}>
+                      {role.label}
+                      {character?.name ? ` (${character.name})` : ""}
+                    </div>
+                  );
+                })
+              ) : (
+                <div>{selectedCharacter ? `${selectedCharacter.name} (Tú)` : "Sin personaje"}</div>
+              )}
             </div>
           </div>
         </div>
@@ -1646,6 +1743,15 @@ function Ensayo() {
                   {lastScore !== null ? ` · ${Math.round(lastScore * 100)}%` : ""}
                 </div>
               )}
+              {isRehearsing && !isPaused && isHumanTurn && multiHuman && !micArmed ? (
+                <button
+                  type="button"
+                  onClick={() => setMicArmed(true)}
+                  className="mt-2 inline-flex items-center gap-2 rounded-lg bg-primary-gradient px-3 py-2 text-xs font-medium text-primary-foreground shadow-glow"
+                >
+                  <Mic className="w-3.5 h-3.5" /> Listo
+                </button>
+              ) : null}
               {lastTakeUrl && (
                 <button
                   type="button"
@@ -1749,16 +1855,22 @@ function Ensayo() {
 
           <Card title="Personajes en escena">
             <div className="space-y-3">
-              {(setup?.characters ?? []).slice(0, 4).map((character) => (
-                <CharRow
-                  key={character.id}
-                  icon={character.id === selectedCharacter?.id ? Crown : Drama}
-                  name={`${character.name} (${roleLabelFor(character.id, sessionRoles)})`}
-                  status={character.id === currentLine?.character_id ? "Activo" : "En espera"}
-                  muted={character.id === selectedCharacter?.id}
-                  playing={isRehearsing && !isPaused && character.id === currentLine?.character_id}
-                />
-              ))}
+              {(setup?.characters ?? []).map((character) => {
+                const label = roleLabelFor(character.id, sessionRoles);
+                const isHuman = label !== "voz";
+                return (
+                  <CharRow
+                    key={character.id}
+                    icon={isHuman ? Crown : Drama}
+                    name={`${character.name} (${label})`}
+                    status={character.id === currentLine?.character_id ? "Activo" : "En espera"}
+                    muted={isHuman}
+                    playing={
+                      isRehearsing && !isPaused && character.id === currentLine?.character_id
+                    }
+                  />
+                );
+              })}
             </div>
           </Card>
 
@@ -1793,15 +1905,21 @@ function Ensayo() {
                   : isLecturaMode
                     ? "Modo lectura: se reproducen todas las líneas con la voz del navegador."
                     : isSpeaking
-                      ? "Se está leyendo la línea del otro personaje. Cuando termine, te toca a ti."
+                      ? nextAfterCurrent
+                        ? nextAfterCurrent.kind === "human"
+                          ? `Se está leyendo la línea. Cuando termine, turno de ${nextAfterCurrent.label} (${nextAfterCurrent.characterName}).`
+                          : `Se está leyendo la línea. Cuando termine, sigue ${nextAfterCurrent.characterName} (voz).`
+                        : "Se está leyendo la última línea de la escena."
                       : isListening
                         ? "Habla tu línea. El ensayo avanza cuando reconoce las palabras clave, aunque no sea literal."
-                        : "Pulsa el micrófono para ensayar: los otros papeles se leen con la voz de tu navegador."}
+                        : isHumanTurn && multiHuman && !micArmed
+                          ? `Turno de ${humanTurnLabel} (${currentCharacterName}). Pasa el micrófono y pulsa Listo.`
+                          : "Pulsa el micrófono para ensayar: los otros papeles se leen con la voz de tu navegador."}
               </p>
             </div>
           </Card>
 
-          {Object.keys(groupAudioUrls).length > 0 && (
+          {!isPresencial && Object.keys(groupAudioUrls).length > 0 && (
             <Card title="Tomas guardadas">
               <div className="space-y-2">
                 {lines

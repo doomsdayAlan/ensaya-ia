@@ -42,6 +42,16 @@ const pair = rolesForSession({
 assert(roleLabelFor(romeo, pair) === "Actor 2", "Actor 2 solo si la sesión lo configuró");
 assert(roleLabelFor(julieta, pair) === "Tú", "en el reparto de la sesión Julieta sigue siendo Tú");
 
+const named = rolesForSession({
+  selectedCharacterId: julieta,
+  sessionCast: [
+    { characterId: julieta, participantName: "Ana" },
+    { characterId: romeo, participantName: "Luis" },
+  ],
+});
+assert(roleLabelFor(julieta, named) === "Ana", "participantName Ana en Julieta");
+assert(roleLabelFor(romeo, named) === "Luis", "participantName Luis en Romeo");
+
 assert(catalogActorType("user") === "ai", "el catálogo no guarda user");
 assert(catalogActorType("actor-2") === "ai", "el catálogo no guarda actor-2");
 assert(catalogActorType("ai") === "ai", "ai se queda ai");

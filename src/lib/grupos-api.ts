@@ -525,6 +525,7 @@ export async function saveGrabacionGrupo(input: {
   lineId: string;
   characterId: string | null;
   characterName: string;
+  participantName?: string | null;
   blob: Blob;
   durationSec?: number | null;
   takeId?: string | null;
@@ -542,6 +543,7 @@ export async function saveGrabacionGrupo(input: {
     lineId: input.lineId,
     characterId: input.characterId,
     characterName: input.characterName,
+    participantName: input.participantName ?? null,
     userId,
     mimeType: input.blob.type || "audio/webm",
     blob: input.blob,

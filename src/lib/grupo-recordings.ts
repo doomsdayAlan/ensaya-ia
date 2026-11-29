@@ -33,6 +33,8 @@ export type StoredGrupoGrabacion = {
   lineId: string;
   characterId: string | null;
   characterName: string;
+  /** Participante presencial que grabó la toma (fase 2). */
+  participantName?: string | null;
   userId: string;
   mimeType: string;
   blob: Blob;
@@ -116,6 +118,7 @@ export async function upsertGrupoGrabacion(
       lineId: input.lineId,
       characterId: input.characterId,
       characterName: input.characterName,
+      participantName: input.participantName ?? existing?.participantName ?? null,
       userId: input.userId,
       mimeType: input.mimeType,
       blob: input.blob,

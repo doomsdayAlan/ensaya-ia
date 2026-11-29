@@ -6,6 +6,7 @@ type RegistryEntry = {
   sourceBlob: Blob | null;
   lineId: string;
   sessionId: string | null;
+  participantName: string | null;
 };
 
 const byTakeId = new Map<string, RegistryEntry>();
@@ -16,14 +17,16 @@ export function registerAnalyzedTake(input: {
   analyzed: AnalyzedTake;
   sourceBlob?: Blob | null;
   sessionId?: string | null;
+  participantName?: string | null;
 }) {
-  const { analyzed, sourceBlob = null, sessionId = null } = input;
+  const { analyzed, sourceBlob = null, sessionId = null, participantName = null } = input;
   byTakeId.set(analyzed.analysis.takeId, {
     analysis: analyzed.analysis,
     wavBlob: analyzed.wavBlob,
     sourceBlob,
     lineId: analyzed.analysis.lineId,
     sessionId,
+    participantName,
   });
   latestByLine.set(analyzed.analysis.lineId, analyzed.analysis.takeId);
 }

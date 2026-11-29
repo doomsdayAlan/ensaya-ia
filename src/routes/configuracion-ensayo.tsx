@@ -29,7 +29,13 @@ import { VoiceSelect } from "@/components/VoiceSelect";
 import { TopBar } from "@/components/TopBar";
 import { addCharacterToScript, getPerfilUsuario, updatePerfilUsuario } from "@/lib/rehearsal-data";
 import { loadScriptSetupSafe, loadScriptsSafe, startLocalRehearsal } from "@/lib/rehearsal-runtime";
-import type { SessionCastMember } from "@/lib/session-cast";
+import {
+  assignParticipantToCharacter,
+  isPresencialCast,
+  roleLabelFor,
+  rolesForSession,
+  type SessionCastMember,
+} from "@/lib/session-cast";
 import { getGrupoParaScript, isLibretoEnGrupo, isMiembroDelGrupo } from "@/lib/grupos-api";
 import { getLocalScriptSetup, updateLocalCharacter } from "@/lib/local-library";
 import { voiceDisplayName } from "@/lib/azure-voices";
@@ -194,6 +200,7 @@ function ConfigEnsayo() {
   const [selectedSceneId, setSelectedSceneId] = useState("");
   const [selectedCharacterId, setSelectedCharacterId] = useState<string | null>(null);
   const [sessionCast, setSessionCast] = useState<SessionCastMember[] | null>(null);
+  const [participants, setParticipants] = useState<string[]>(["", ""]);
   const [mode, setMode] = useState(modeFromSearch === "grupo" ? "grupo" : "individual");
   const [diff, setDiff] = useState(50);
   const [emo, setEmo] = useState(true);
@@ -361,6 +368,7 @@ function ConfigEnsayo() {
 
   useEffect(() => {
     setSessionCast(null);
+    setParticipants(["", ""]);
     setSelectedCharacterId((cur) => (cur === null ? cur : null));
   }, [setup?.script?.id]);
 
@@ -464,13 +472,16 @@ function ConfigEnsayo() {
       if (!setup.lines?.length) {
         throw new Error("La escena seleccionada no tiene líneas para sincronizar.");
       }
-      if (!selectedCharacter) {
-        throw new Error("Selecciona el personaje que vas a interpretar.");
+      const presencial = isPresencialCast(sessionCast);
+      const firstCastId = sessionCast?.[0]?.characterId ?? null;
+      let characterId = selectedCharacter?.id ?? firstCastId;
+      if (!characterId) {
+        throw new Error("Asigna al menos un personaje a una persona presente.");
       }
 
       let grupoId: string | null = lockedGrupoId;
-      let characterId = selectedCharacter.id;
-      if (mode === "grupo") {
+      // Elenco presencial (2+ humanos en un dispositivo): no exige grupo ni pisa el personaje.
+      if (mode === "grupo" && !presencial) {
         if (lockedGrupoId) {
           const member = await isMiembroDelGrupo(lockedGrupoId);
           if (!member) {
@@ -502,7 +513,7 @@ function ConfigEnsayo() {
         feedbackEnabled: feedback,
         totalLines: setup.lines.length,
         source: setup.script.id.startsWith("00000000-0000-4000-8000") ? "demo" : "supabase",
-        grupoId,
+        grupoId: presencial ? null : grupoId,
         useProfileVoiceForAll,
         sessionCast,
       });
@@ -525,6 +536,17 @@ function ConfigEnsayo() {
     setup?.characters?.find((character) => character?.id === selectedCharacterId) ?? null;
   const sceneHasNoLines =
     !setupLoading && Boolean(setup?.script && setup?.scene) && (setup?.lines?.length ?? 0) === 0;
+  const namedParticipants = participants.map((name) => name.trim()).filter(Boolean);
+  const sessionRoles = useMemo(
+    () =>
+      rolesForSession({
+        selectedCharacterId,
+        sessionCast,
+      }),
+    [selectedCharacterId, sessionCast],
+  );
+  const humanAssignedCount = sessionRoles.length;
+  const canStartRehearsal = humanAssignedCount >= 1 && !sceneHasNoLines && !setupLoading;
 
   return (
     <AppShell>
@@ -547,9 +569,7 @@ function ConfigEnsayo() {
           </button>
           <button
             onClick={() => startRehearsal.mutate()}
-            disabled={
-              startRehearsal.isPending || setupLoading || !selectedCharacterId || sceneHasNoLines
-            }
+            disabled={startRehearsal.isPending || !canStartRehearsal}
             className="inline-flex items-center gap-2 bg-primary-gradient text-primary-foreground rounded-lg px-5 py-2 text-sm font-medium shadow-glow disabled:opacity-60"
           >
             <Play className="w-4 h-4 fill-current" />{" "}
@@ -630,9 +650,12 @@ function ConfigEnsayo() {
               <div className="flex items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => handleCalculateCast(numPhysicalHumans)}
+                  onClick={() => {
+                    const count = Math.max(2, namedParticipants.length || numPhysicalHumans);
+                    handleCalculateCast(count);
+                  }}
                   className="inline-flex items-center gap-1.5 text-xs bg-primary/10 text-primary border border-primary/30 rounded-lg px-2.5 py-1.5 hover:bg-primary/20 transition"
-                  title="Asignar múltiples personajes a actores físicos sin choques escénicos"
+                  title="Asignar múltiples personajes a personas presentes sin choques escénicos"
                 >
                   <Sparkles className="w-3.5 h-3.5" /> Reparto inteligente
                 </button>
@@ -668,6 +691,87 @@ function ConfigEnsayo() {
                 }}
               />
             </div>
+            <div className="mb-4 rounded-xl border border-border/60 bg-surface/50 p-4">
+              <div className="flex items-start justify-between gap-3 mb-3">
+                <div>
+                  <p className="text-sm font-medium flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-primary" /> Participantes
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Nombres reales de quienes ensayan en este dispositivo. Luego asigna cada
+                    personaje a una persona o déjalo en Voz (IA).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setParticipants((prev) => [...prev, ""])}
+                  className="inline-flex items-center gap-1 text-xs border border-border rounded-lg px-2.5 py-1.5 hover:border-primary/40 shrink-0"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Añadir
+                </button>
+              </div>
+              <div className="space-y-2">
+                {participants.map((name, index) => (
+                  <div key={`participant-${index}`} className="flex items-center gap-2">
+                    <input
+                      value={name}
+                      onChange={(event) => {
+                        const value = event.target.value;
+                        setParticipants((prev) => {
+                          const next = [...prev];
+                          next[index] = value;
+                          return next;
+                        });
+                        const previous = name.trim();
+                        const nextName = value.trim();
+                        if (previous && previous !== nextName) {
+                          setSessionCast((current) => {
+                            if (!current?.length) return current ?? null;
+                            const updated = current.map((member) =>
+                              member.participantName?.trim() === previous
+                                ? {
+                                    ...member,
+                                    participantName: nextName || previous,
+                                    actorType: nextName || previous,
+                                  }
+                                : member,
+                            );
+                            return nextName
+                              ? updated
+                              : updated.filter(
+                                  (member) => member.participantName?.trim() !== previous,
+                                );
+                          });
+                        }
+                      }}
+                      placeholder={`Persona ${index + 1}`}
+                      className="flex-1 bg-surface border border-input rounded-lg px-3 py-2 text-sm focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring"
+                    />
+                    {participants.length > 2 ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const removed = name.trim();
+                          setParticipants((prev) => prev.filter((_, i) => i !== index));
+                          if (removed) {
+                            setSessionCast((current) => {
+                              const next = (current ?? []).filter(
+                                (member) => member.participantName?.trim() !== removed,
+                              );
+                              return next.length ? next : null;
+                            });
+                          }
+                        }}
+                        className="p-2 rounded-lg text-muted-foreground hover:text-destructive"
+                        aria-label="Quitar participante"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            </div>
             {castModalOpen && castResult && (
               <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4 animate-in fade-in">
                 <div className="w-full max-w-xl bg-surface border border-border rounded-2xl shadow-2xl p-6 relative">
@@ -693,70 +797,61 @@ function ConfigEnsayo() {
 
                   <div className="flex items-center gap-2 mb-4 bg-surface p-2 rounded-xl border border-border/60">
                     <span className="text-xs font-medium text-muted-foreground pl-2">
-                      Personas físicas disponibles:
+                      Personas presentes:
                     </span>
                     <div className="flex items-center gap-1.5 ml-auto">
-                      {[1, 2, 3, 4, 5].map((count) => (
-                        <button
-                          key={count}
-                          type="button"
-                          onClick={() => handleCalculateCast(count)}
-                          className={`px-3 py-1 rounded-lg text-xs font-medium transition ${
-                            numPhysicalHumans === count
-                              ? "bg-primary text-primary-foreground shadow-sm"
-                              : "bg-surface border border-border/80 text-muted-foreground hover:text-foreground"
-                          }`}
-                        >
-                          {count} {count === 1 ? "persona" : "personas"}
-                        </button>
-                      ))}
+                      <button
+                        type="button"
+                        onClick={() => handleCalculateCast(Math.max(1, numPhysicalHumans - 1))}
+                        className="px-2.5 py-1 rounded-lg text-xs border border-border/80 text-muted-foreground hover:text-foreground"
+                      >
+                        −
+                      </button>
+                      <span className="text-xs font-medium min-w-16 text-center">
+                        {numPhysicalHumans} {numPhysicalHumans === 1 ? "persona" : "personas"}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => handleCalculateCast(numPhysicalHumans + 1)}
+                        className="px-2.5 py-1 rounded-lg text-xs border border-border/80 text-muted-foreground hover:text-foreground"
+                      >
+                        +
+                      </button>
                     </div>
                   </div>
 
                   <div className="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
-                    {castResult.humanAssignments.map((human) => (
-                      <div
-                        key={human.actorIndex}
-                        className="p-3.5 rounded-xl border border-border/70 bg-surface/80 flex flex-col gap-2"
-                      >
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="font-semibold text-foreground flex items-center gap-1.5">
-                            <User className="w-3.5 h-3.5 text-primary" /> {human.actorName}
-                          </span>
-                          <span className="text-[11px] text-muted-foreground">
-                            {human.totalWords} palabras asignadas
-                          </span>
-                        </div>
-                        <div className="flex flex-wrap gap-1.5">
-                          {human.assignedCharacters.map((charName) => (
-                            <span
-                              key={charName}
-                              className={`px-2 py-0.5 rounded text-[11px] font-medium border ${
-                                human.actorIndex === 1
-                                  ? "bg-primary/15 text-primary border-primary/30"
-                                  : "bg-surface text-foreground border-border/60"
-                              }`}
-                            >
-                              {charName}
+                    {castResult.humanAssignments.map((human, index) => {
+                      const personName =
+                        namedParticipants[index] ||
+                        participants[index]?.trim() ||
+                        `Persona ${index + 1}`;
+                      return (
+                        <div
+                          key={human.actorIndex}
+                          className="p-3.5 rounded-xl border border-border/70 bg-surface/80 flex flex-col gap-2"
+                        >
+                          <div className="flex items-center justify-between text-xs">
+                            <span className="font-semibold text-foreground flex items-center gap-1.5">
+                              <User className="w-3.5 h-3.5 text-primary" /> {personName}
                             </span>
-                          ))}
+                            <span className="text-[11px] text-muted-foreground">
+                              {human.totalWords} palabras asignadas
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap gap-1.5">
+                            {human.assignedCharacters.map((charName) => (
+                              <span
+                                key={charName}
+                                className="px-2 py-0.5 rounded text-[11px] font-medium border bg-primary/15 text-primary border-primary/30"
+                              >
+                                {charName}
+                              </span>
+                            ))}
+                          </div>
                         </div>
-                      </div>
-                    ))}
-
-                    {castResult.aiTtsFallbackCharacters.length > 0 && (
-                      <div className="p-3 rounded-xl border border-accent/40 bg-accent/10 text-xs">
-                        <span className="font-semibold text-accent-foreground block mb-1">
-                          Lectura automática de respaldo (AI TTS) por colisión escénica:
-                        </span>
-                        <p className="text-[11px] text-muted-foreground">
-                          {castResult.aiTtsFallbackCharacters
-                            .map((f) => f.character)
-                            .filter((v, i, a) => a.indexOf(v) === i)
-                            .join(", ")}
-                        </p>
-                      </div>
-                    )}
+                      );
+                    })}
                   </div>
 
                   <div className="flex justify-end gap-2.5 mt-5 pt-3 border-t border-border/60">
@@ -771,25 +866,49 @@ function ConfigEnsayo() {
                       type="button"
                       onClick={() => {
                         if (!setup?.script) return;
+                        const fallbackNames = new Set(
+                          castResult.aiTtsFallbackCharacters.map((item) =>
+                            item.character.toUpperCase(),
+                          ),
+                        );
+                        const nextParticipants = castResult.humanAssignments.map((human, index) => {
+                          const existing = namedParticipants[index] || participants[index]?.trim();
+                          return existing || `Persona ${index + 1}`;
+                        });
                         const members: SessionCastMember[] = [];
                         castResult.humanAssignments.forEach((human, index) => {
-                          const actorType = index === 0 ? "user" : `actor-${index + 1}`;
+                          const personName = nextParticipants[index];
                           for (const name of human.assignedCharacters) {
+                            if (fallbackNames.has(name.toUpperCase())) continue;
                             const character = setup.characters.find(
                               (item) => item.name.toUpperCase() === name.toUpperCase(),
                             );
-                            if (character) members.push({ characterId: character.id, actorType });
+                            if (character) {
+                              members.push({
+                                characterId: character.id,
+                                participantName: personName,
+                                actorType: personName,
+                              });
+                            }
                           }
                         });
-                        setSessionCast(members);
-                        const mine = members.find((member) => member.actorType === "user");
-                        if (mine) setSelectedCharacterId(mine.characterId);
+                        setParticipants(
+                          nextParticipants.length >= 2
+                            ? nextParticipants
+                            : [...nextParticipants, ""],
+                        );
+                        setSessionCast(members.length ? members : null);
+                        if (members[0]) setSelectedCharacterId(members[0].characterId);
                         setCastModalOpen(false);
                         const labels = castResult.humanAssignments
                           .map((human, index) => {
-                            const who = index === 0 ? "Tú" : `Actor ${index + 1}`;
-                            return `${who}: ${human.assignedCharacters.join(", ")}`;
+                            const who = nextParticipants[index];
+                            const kept = human.assignedCharacters.filter(
+                              (name) => !fallbackNames.has(name.toUpperCase()),
+                            );
+                            return kept.length ? `${who}: ${kept.join(", ")}` : null;
                           })
+                          .filter(Boolean)
                           .join(" · ");
                         toast.success(`Reparto aplicado. ${labels}`);
                       }}
@@ -831,25 +950,22 @@ function ConfigEnsayo() {
                   (member) => member.characterId === character.id,
                 );
                 const tag = castMember
-                  ? castMember.actorType.startsWith("actor-")
-                    ? `Actor ${castMember.actorType.slice("actor-".length)}`
-                    : "Tú"
-                  : active
+                  ? castMember.participantName?.trim() || roleLabelFor(character.id, sessionRoles)
+                  : active && !sessionCast?.length
                     ? "Tú"
                     : "Voz";
+                const assignedName = castMember?.participantName?.trim() || "";
 
                 const chooseCharacter = () => {
+                  // Elegir personaje no borra el reparto presencial.
                   setSelectedCharacterId((cur) => (cur === character.id ? cur : character.id));
-                  setSessionCast((current) =>
-                    current?.some((member) => member.characterId === character.id) ? current : null,
-                  );
                 };
 
                 return (
                   <div key={character.id} className="space-y-2">
                     <div
                       className={`w-full grid grid-cols-[auto_1fr_1fr_1fr_auto] gap-3 items-center border rounded-lg p-3 text-left transition ${
-                        active
+                        active || Boolean(castMember)
                           ? "bg-primary/10 border-primary/50"
                           : "bg-surface/60 border-border/40 hover:border-primary/30"
                       }`}
@@ -866,7 +982,11 @@ function ConfigEnsayo() {
                           <div className="text-sm flex items-center gap-1.5">
                             {character.name}
                             <span
-                              className={`text-[10px] px-1.5 py-0.5 rounded ${tag === "Tú" ? "bg-primary text-primary-foreground" : "bg-accent text-accent-foreground"}`}
+                              className={`text-[10px] px-1.5 py-0.5 rounded ${
+                                tag !== "Voz"
+                                  ? "bg-primary text-primary-foreground"
+                                  : "bg-accent text-accent-foreground"
+                              }`}
                             >
                               {tag}
                             </span>
@@ -876,8 +996,36 @@ function ConfigEnsayo() {
                           </div>
                         </div>
                       </button>
-                      {tag === "Tú" ? (
-                        <MiniValue label="Voz" value="Tu voz" />
+                      <label className="block min-w-[120px]">
+                        <span className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase">
+                          Interpreta
+                        </span>
+                        <select
+                          value={assignedName}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setSessionCast((current) =>
+                              assignParticipantToCharacter(current, character.id, value || null),
+                            );
+                            if (value) {
+                              setSelectedCharacterId((cur) => cur ?? character.id);
+                            }
+                          }}
+                          className="mt-1 w-full bg-surface border border-input rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring"
+                        >
+                          <option value="">Voz (IA)</option>
+                          {namedParticipants.map((person) => (
+                            <option key={person} value={person}>
+                              {person}
+                            </option>
+                          ))}
+                          {assignedName && !namedParticipants.includes(assignedName) ? (
+                            <option value={assignedName}>{assignedName}</option>
+                          ) : null}
+                        </select>
+                      </label>
+                      {tag !== "Voz" ? (
+                        <MiniValue label="Voz" value="Micrófono" />
                       ) : (
                         <VoiceSelectBoundary fallbackLabel={voiceDisplayName(character.voice)}>
                           <VoiceSelect
@@ -1057,23 +1205,28 @@ function ConfigEnsayo() {
           <p className="text-[10px] tracking-[0.25em] text-muted-foreground mb-2">
             PERSONAJES ({setup?.characters?.length ?? 0})
           </p>
-          <div className="space-y-2 mb-4">
-            {(setup?.characters || [])
-              .filter(Boolean)
-              .slice(0, 4)
-              .map((character) => (
+          <div className="space-y-2 mb-4 max-h-64 overflow-y-auto pr-1">
+            {(setup?.characters || []).filter(Boolean).map((character) => {
+              const label = roleLabelFor(character.id, sessionRoles);
+              const isHuman = label !== "voz";
+              return (
                 <div key={character.id} className="flex items-center gap-2 text-sm">
                   <div className="w-7 h-7 rounded-full bg-primary/15 text-primary text-xs grid place-items-center">
                     {character.name?.[0] || "?"}
                   </div>
                   <span className="flex-1">{character.name}</span>
                   <span
-                    className={`text-[10px] px-1.5 py-0.5 rounded ${character.id === selectedCharacter?.id ? "bg-primary text-primary-foreground" : "bg-accent text-accent-foreground"}`}
+                    className={`text-[10px] px-1.5 py-0.5 rounded ${
+                      isHuman
+                        ? "bg-primary text-primary-foreground"
+                        : "bg-accent text-accent-foreground"
+                    }`}
                   >
-                    {character.id === selectedCharacter?.id ? "Tú" : "Voz"}
+                    {isHuman ? label : "Voz"}
                   </span>
                 </div>
-              ))}
+              );
+            })}
           </div>
           <button className="w-full text-xs text-primary border border-primary/30 rounded-md py-1.5 mb-5">
             {setup?.lines?.length ?? 0} líneas cargadas

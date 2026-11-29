@@ -11,6 +11,7 @@ export type HistoryLineNote = {
   attempt?: number | null;
   failed?: boolean;
   unreached?: boolean;
+  participantName?: string | null;
 };
 
 export type HistoryInterpretation = {

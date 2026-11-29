@@ -340,7 +340,7 @@ function TabMiembros({ detalle }: { detalle: GrupoDetalle }) {
                 </p>
               </div>
 
-              {isAdmin && !esMiAdmin && (
+              {isAdmin && (
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     onClick={() => setAsignandoA((v) => (v === m.user_id ? null : m.user_id))}
@@ -349,13 +349,15 @@ function TabMiembros({ detalle }: { detalle: GrupoDetalle }) {
                   >
                     <UserCheck className="w-4 h-4" />
                   </button>
-                  <button
-                    onClick={() => expulsar(m.user_id)}
-                    className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition"
-                    title="Expulsar del grupo"
-                  >
-                    <UserMinus className="w-4 h-4" />
-                  </button>
+                  {!esMiAdmin ? (
+                    <button
+                      onClick={() => expulsar(m.user_id)}
+                      className="p-1.5 rounded-lg text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition"
+                      title="Expulsar del grupo"
+                    >
+                      <UserMinus className="w-4 h-4" />
+                    </button>
+                  ) : null}
                 </div>
               )}
             </div>

@@ -64,6 +64,8 @@ export type RehearsalLineNote = {
   failed?: boolean;
   /** Línea del usuario que no se llegó a decir al cerrar el ensayo. */
   unreached?: boolean;
+  /** Nombre del participante presencial que dijo la línea (fase 2). */
+  participantName?: string | null;
 };
 
 export type LocalRehearsalReport = {
