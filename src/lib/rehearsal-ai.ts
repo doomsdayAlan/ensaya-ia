@@ -48,8 +48,20 @@ export function canUseSpeechSynthesis() {
   return typeof window !== "undefined" && "speechSynthesis" in window;
 }
 
+/** Chrome Android / Safari iOS: continuous=true suele cortar el STT sin devolver finales. */
+export function isMobileSpeechBrowser() {
+  if (typeof navigator === "undefined") return false;
+  const ua = navigator.userAgent || "";
+  if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true;
+  // iPadOS 13+ se reporta como Mac con multi-touch.
+  return navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua);
+}
+
 /** El reconocimiento y la síntesis de voz piden Chrome/Edge en HTTPS. */
 export function speechBrowserHint() {
+  if (isMobileSpeechBrowser()) {
+    return "En el celular permite el micrófono. Si no reconoce texto, escribe la línea o usa Chrome actualizado con HTTPS.";
+  }
   return "Usa Chrome o Edge en una conexión segura (HTTPS).";
 }
 
@@ -322,16 +334,24 @@ export function listenForLine(options: {
   onError?: (message: string) => void;
 }): { stop: () => void; reset: () => void } | null {
   const Ctor = getSpeechRecognitionCtor();
-  if (!Ctor) return null;
+  if (!Ctor) {
+    options.onError?.(
+      "Este navegador no reconoce voz. Escribe la línea o usa Chrome/Edge con HTTPS.",
+    );
+    return null;
+  }
 
+  const mobile = isMobileSpeechBrowser();
   const recognition = new Ctor();
   recognition.lang = SPEECH_LOCALE;
-  recognition.continuous = true;
+  // En móvil continuous=true suele cortar sin finales; reiniciamos en onend una sola instancia.
+  recognition.continuous = !mobile;
   recognition.interimResults = true;
   recognition.maxAlternatives = 3;
 
   let stopped = false;
   let collected = "";
+  let restarting = false;
 
   recognition.onresult = (event) => {
     let interim = "";
@@ -356,25 +376,33 @@ export function listenForLine(options: {
 
   recognition.onerror = (event) => {
     if (event.error === "aborted" || event.error === "no-speech") return;
-    if (event.error === "not-allowed") {
+    if (event.error === "not-allowed" || event.error === "service-not-allowed") {
       stopped = true;
       try {
         recognition.stop();
       } catch {
         recognition.abort();
       }
-      options.onError?.("Permite el micrófono para que la app te escuche.");
+      options.onError?.(
+        event.error === "service-not-allowed"
+          ? "El reconocimiento de voz no está disponible en este dispositivo. Escribe la línea o prueba con Chrome actualizado."
+          : "Permite el micrófono para que la app te escuche. Si no reconoce texto, escribe la línea.",
+      );
       return;
     }
-    options.onError?.("No se pudo escuchar el micrófono.");
+    options.onError?.("No se pudo escuchar el micrófono. Puedes escribir la línea.");
   };
 
   recognition.onend = () => {
-    if (stopped) return;
+    if (stopped || restarting) return;
+    // Una sola instancia: reinicia mientras el turno siga activo (sobre todo en móvil).
+    restarting = true;
     try {
       recognition.start();
     } catch {
-      // Chrome dispara onend mientras start() todavia corre.
+      // Chrome dispara onend mientras start() todavía corre.
+    } finally {
+      restarting = false;
     }
   };
 
@@ -382,7 +410,9 @@ export function listenForLine(options: {
     recognition.start();
   } catch (error) {
     options.onError?.(
-      error instanceof Error ? error.message : "No se pudo iniciar el reconocimiento de voz.",
+      error instanceof Error
+        ? error.message
+        : "No se pudo iniciar el reconocimiento de voz. Escribe la línea.",
     );
     return null;
   }
