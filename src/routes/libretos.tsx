@@ -54,6 +54,7 @@ import {
   getCurrentUserId,
   getScriptDetails,
   getScripts,
+  isCatalogScriptVisible,
   restoreScript,
   saveLocalScriptSetup,
   setActiveScript,
@@ -197,16 +198,9 @@ function Libretos() {
         if (activeTab === "Mis libretos")
           return Boolean(currentUserId && script.user_id === currentUserId);
         if (activeTab === "Favoritos")
-          return Boolean(
-            script.is_favorite &&
-            (script.user_id === currentUserId || script.is_public || script.source_type === "seed"),
-          );
+          return Boolean(script.is_favorite && isCatalogScriptVisible(script, currentUserId));
         // "Todos": solo del usuario en sesion + demos/publicos explicitos.
-        return Boolean(
-          (currentUserId && script.user_id === currentUserId) ||
-          script.is_public ||
-          script.source_type === "seed",
-        );
+        return isCatalogScriptVisible(script, currentUserId);
       })
       .filter((script) => {
         if (!value) return true;

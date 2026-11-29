@@ -246,6 +246,33 @@ export async function updatePerfilUsuario(patch: TablesUpdate<"perfil_usuario">)
   return saved;
 }
 
+/**
+ * Criterio de la pestaña «Todos» en Libretos: sin borrados y solo del usuario
+ * en sesión, públicos o de ejemplo. Compartido con el selector de grupos.
+ */
+export function isCatalogScriptVisible(
+  script: ScriptRecord,
+  currentUserId: string | null | undefined,
+): boolean {
+  if (script.deleted_at) return false;
+  return Boolean(
+    (currentUserId && script.user_id === currentUserId) ||
+    script.is_public ||
+    script.source_type === "seed",
+  );
+}
+
+export function filterCatalogScripts(
+  scripts: readonly ScriptRecord[],
+  currentUserId: string | null | undefined,
+  options?: { alsoIncludeIds?: Iterable<string> },
+): ScriptRecord[] {
+  const keep = new Set(options?.alsoIncludeIds ?? []);
+  return scripts.filter(
+    (script) => isCatalogScriptVisible(script, currentUserId) || keep.has(script.id),
+  );
+}
+
 export async function getScripts(options: { includeDeleted?: boolean } = {}) {
   const local = listLocalScripts(options.includeDeleted);
   const demo = getDemoScriptSetup().script;

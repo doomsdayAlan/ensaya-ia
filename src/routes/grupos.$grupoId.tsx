@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -36,7 +36,7 @@ import {
   type MiembroConPerfil,
   type GrupoGrabacionMeta,
 } from "@/lib/grupos-api";
-import { getScripts } from "@/lib/rehearsal-data";
+import { filterCatalogScripts, getCurrentUserId, getScripts } from "@/lib/rehearsal-data";
 
 export const Route = createFileRoute("/grupos/$grupoId")({
   component: GrupoDetallePage,
@@ -72,7 +72,13 @@ function TabMateriales({ detalle }: { detalle: GrupoDetalle }) {
     null,
   );
 
-  const { data: misScripts = [] } = useQuery({
+  const { data: currentUserId } = useQuery({
+    queryKey: ["current-user-id"],
+    queryFn: getCurrentUserId,
+    enabled: isAdmin && showSelector,
+  });
+
+  const { data: todosLosScripts = [] } = useQuery({
     queryKey: ["scripts"],
     queryFn: () => getScripts(),
     enabled: isAdmin && showSelector,
@@ -111,7 +117,15 @@ function TabMateriales({ detalle }: { detalle: GrupoDetalle }) {
     onError: (err: Error) => toast.error(err.message),
   });
 
-  const scriptIdsEnGrupo = new Set(libretos.map((l) => l.script_id));
+  const scriptIdsEnGrupo = useMemo(() => new Set(libretos.map((l) => l.script_id)), [libretos]);
+  // Mismo criterio que «Todos» en Libretos; conserva el asignado aunque quede fuera.
+  const misScripts = useMemo(
+    () =>
+      filterCatalogScripts(todosLosScripts, currentUserId, {
+        alsoIncludeIds: scriptIdsEnGrupo,
+      }),
+    [todosLosScripts, currentUserId, scriptIdsEnGrupo],
+  );
   const scriptsDisponibles = misScripts.filter((s) => !scriptIdsEnGrupo.has(s.id));
   const isPending = operando || reemplazando;
 
