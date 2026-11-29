@@ -218,6 +218,105 @@ export function resolveRehearsalVoice(options: {
 export const DEFAULT_SPEECH_RATE = 0.92;
 export const DEFAULT_SPEECH_PITCH = 1.02;
 
+/** Token para invalidar una lectura del navegador al cancelar o al iniciar otra. */
+let browserSpeakToken = 0;
+
+function takeBrowserSpeakToken() {
+  browserSpeakToken += 1;
+  return browserSpeakToken;
+}
+
+function speechCancelledError() {
+  const error = new Error("Lectura detenida");
+  error.name = "SpeechCancelled";
+  return error;
+}
+
+/** Parte oraciones largas por comas o espacios (~220 caracteres). */
+function splitOversizedSpeechPart(part: string, maxLen = 220): string[] {
+  const trimmed = part.trim();
+  if (!trimmed) return [];
+  if (trimmed.length <= maxLen) return [trimmed];
+  const pieces: string[] = [];
+  let rest = trimmed;
+  while (rest.length > maxLen) {
+    const window = rest.slice(0, maxLen);
+    let cut = window.lastIndexOf(",");
+    if (cut < Math.floor(maxLen * 0.35)) cut = window.lastIndexOf(" ");
+    if (cut < Math.floor(maxLen * 0.35)) cut = maxLen;
+    const includeComma = rest[cut] === ",";
+    const end = includeComma ? cut + 1 : cut;
+    const chunk = rest.slice(0, end).trim();
+    if (chunk) pieces.push(chunk);
+    rest = rest.slice(end).trim();
+  }
+  if (rest) pieces.push(rest);
+  return pieces;
+}
+
+/**
+ * Fragmenta texto para speechSynthesis: oraciones (.?!;: y saltos),
+ * une cortas hasta ~180 y parte las de más de ~220.
+ */
+export function splitBrowserSpeechFragments(text: string): string[] {
+  const cleaned = text
+    .replace(/\r\n/g, "\n")
+    .replace(/[ \t]+\n/g, "\n")
+    .trim();
+  if (!cleaned) return [];
+
+  const sentences: string[] = [];
+  let buffer = "";
+  for (let index = 0; index < cleaned.length; index += 1) {
+    const char = cleaned[index]!;
+    if (char === "\n") {
+      const piece = buffer.trim();
+      if (piece) sentences.push(piece);
+      buffer = "";
+      continue;
+    }
+    buffer += char;
+    if (/[.!?;:]/.test(char)) {
+      const next = cleaned[index + 1];
+      if (next == null || /\s/.test(next)) {
+        const piece = buffer.trim();
+        if (piece) sentences.push(piece);
+        buffer = "";
+      }
+    }
+  }
+  if (buffer.trim()) sentences.push(buffer.trim());
+
+  const fragments: string[] = [];
+  let current = "";
+  const flush = () => {
+    if (current) {
+      fragments.push(current);
+      current = "";
+    }
+  };
+
+  for (const sentence of sentences) {
+    if (sentence.length > 220) {
+      flush();
+      fragments.push(...splitOversizedSpeechPart(sentence));
+      continue;
+    }
+    if (!current) {
+      current = sentence;
+      continue;
+    }
+    if (current.length + 1 + sentence.length <= 180) {
+      current = `${current} ${sentence}`;
+    } else {
+      flush();
+      current = sentence;
+    }
+  }
+  flush();
+  return fragments;
+}
+
 export function speakWithBrowser(
   text: string,
   preferredVoice?: string | null,
@@ -229,14 +328,19 @@ export function speakWithBrowser(
   }
 
   const synth = window.speechSynthesis;
+  const token = takeBrowserSpeakToken();
   synth.cancel();
+
+  const fragments = splitBrowserSpeechFragments(text);
+  if (!fragments.length) return Promise.resolve();
 
   return new Promise<void>((resolve, reject) => {
     let settled = false;
+    let timer = 0;
+    let fragmentIndex = 0;
     let started = false;
     let retries = 0;
-    const fallbackMs = Math.min(20_000, 2_800 + text.length * 70);
-    let timer = 0;
+    let skippingForNext = false;
 
     const settle = (ok: boolean, error?: Error) => {
       if (settled) return;
@@ -246,62 +350,121 @@ export function speakWithBrowser(
       else reject(error ?? new Error("No se pudo reproducir la línea con la voz del navegador."));
     };
 
-    const armTimeout = () => {
-      window.clearTimeout(timer);
-      timer = window.setTimeout(() => settle(true), fallbackMs);
-    };
+    const isActive = () => token === browserSpeakToken && !settled;
 
-    const speak = () => {
-      if (settled) return;
-      if (synth.paused) {
-        try {
-          synth.resume();
-        } catch {
-          // Chrome a veces deja la cola en pausa tras cancel().
+    const speakFragment = () => {
+      if (!isActive()) {
+        settle(false, speechCancelledError());
+        return;
+      }
+      if (fragmentIndex >= fragments.length) {
+        settle(true);
+        return;
+      }
+
+      const fragment = fragments[fragmentIndex]!;
+      started = false;
+      retries = 0;
+
+      const armTimeout = () => {
+        window.clearTimeout(timer);
+        const fallbackMs = 2_800 + fragment.length * 90;
+        timer = window.setTimeout(() => {
+          if (!isActive()) return;
+          skippingForNext = true;
+          try {
+            synth.cancel();
+          } catch {
+            // ignore
+          }
+          window.setTimeout(() => {
+            if (!isActive()) return;
+            if (skippingForNext) {
+              skippingForNext = false;
+              fragmentIndex += 1;
+              speakFragment();
+            }
+          }, 50);
+        }, fallbackMs);
+      };
+
+      const speak = () => {
+        if (!isActive()) {
+          settle(false, speechCancelledError());
+          return;
         }
-      }
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.lang = SPEECH_LOCALE;
-      utterance.rate = rate;
-      utterance.pitch = pitch;
-      const voice = pickVoice(preferredVoice);
-      if (voice) {
-        utterance.voice = voice;
-        utterance.lang = voice.lang;
-      }
-      utterance.onstart = () => {
-        started = true;
+        if (synth.paused) {
+          try {
+            synth.resume();
+          } catch {
+            // Chrome a veces deja la cola en pausa tras cancel().
+          }
+        }
+        const utterance = new SpeechSynthesisUtterance(fragment);
+        utterance.lang = SPEECH_LOCALE;
+        utterance.rate = rate;
+        utterance.pitch = pitch;
+        const voice = pickVoice(preferredVoice);
+        if (voice) {
+          utterance.voice = voice;
+          utterance.lang = voice.lang;
+        }
+        utterance.onstart = () => {
+          if (!isActive()) return;
+          started = true;
+          armTimeout();
+        };
+        utterance.onend = () => {
+          if (!isActive()) {
+            settle(false, speechCancelledError());
+            return;
+          }
+          if (skippingForNext) return;
+          window.clearTimeout(timer);
+          fragmentIndex += 1;
+          speakFragment();
+        };
+        utterance.onerror = (event) => {
+          const code = event.error;
+          if (!isActive()) {
+            settle(false, speechCancelledError());
+            return;
+          }
+          if (skippingForNext) {
+            skippingForNext = false;
+            window.clearTimeout(timer);
+            fragmentIndex += 1;
+            speakFragment();
+            return;
+          }
+          if ((code === "interrupted" || code === "canceled") && !started && retries < 2) {
+            retries += 1;
+            window.setTimeout(speak, 80);
+            return;
+          }
+          if (code === "interrupted" || code === "canceled") {
+            // Cancelación externa (stopSpeaking / cambio de línea).
+            settle(false, speechCancelledError());
+            return;
+          }
+          settle(false, new Error("No se pudo reproducir la línea con la voz del navegador."));
+        };
         armTimeout();
+        synth.speak(utterance);
+        if (synth.paused) {
+          try {
+            synth.resume();
+          } catch {
+            // ignore
+          }
+        }
       };
-      utterance.onend = () => settle(true);
-      utterance.onerror = (event) => {
-        const code = event.error;
-        if ((code === "interrupted" || code === "canceled") && !started && retries < 2) {
-          retries += 1;
-          window.setTimeout(speak, 80);
-          return;
-        }
-        if (code === "interrupted" || code === "canceled") {
-          // Si nunca empezó, no cuenta como leída. Si ya sonaba, el usuario cambió de línea.
-          if (started) settle(true);
-          else settle(false, new Error("La voz se interrumpió antes de empezar."));
-          return;
-        }
-        settle(false, new Error("No se pudo reproducir la línea con la voz del navegador."));
-      };
-      armTimeout();
-      synth.speak(utterance);
-      if (synth.paused) {
-        try {
-          synth.resume();
-        } catch {
-          // ignore
-        }
-      }
+
+      // Chrome no reproduce si speak() va en el mismo tick que cancel().
+      window.setTimeout(speak, fragmentIndex === 0 ? 40 : 20);
     };
 
-    // Chrome no reproduce si speak() va en el mismo tick que cancel().
-    window.setTimeout(speak, 40);
+    speakFragment();
   });
 }
 
@@ -324,6 +487,7 @@ export function speakLine(
 
 export function stopSpeaking() {
   if (typeof window === "undefined") return;
+  takeBrowserSpeakToken();
   window.speechSynthesis.cancel();
   stopNaturalSpeech();
 }

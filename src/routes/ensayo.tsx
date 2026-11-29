@@ -429,7 +429,20 @@ function Ensayo() {
         if (playbackAudioRef.current === audio) playbackAudioRef.current = null;
         resolve();
       };
-      playbackTimerRef.current = window.setTimeout(finish, 20_000);
+      const armSafetyTimer = (ms: number) => {
+        if (playbackTimerRef.current != null) {
+          window.clearTimeout(playbackTimerRef.current);
+        }
+        playbackTimerRef.current = window.setTimeout(finish, ms);
+      };
+      // Mientras no haya metadata: tope amplio; luego duración real + 3 s.
+      armSafetyTimer(120_000);
+      audio.onloadedmetadata = () => {
+        if (done) return;
+        const seconds =
+          Number.isFinite(audio.duration) && audio.duration > 0 ? audio.duration + 3 : 120;
+        armSafetyTimer(seconds * 1000);
+      };
       audio.onended = finish;
       audio.onerror = finish;
       void audio.play().catch(finish);
