@@ -12,14 +12,37 @@ const conocidos = new Set([
 ]);
 const palabra = /[\p{L}\p{N}]/u;
 
-function unir(piezas) {
-  return piezas
-    .join(" ")
+function normalizarFrase(texto) {
+  return texto
     .replace(/\s+/gu, " ")
     .replace(/([.…!?])\s+\.(?=\s|$)/gu, "$1")
     .replace(/\s+([,.:;!?…)\]])/gu, "$1")
     .replace(/([¿¡(«])\s+/gu, "$1")
     .trim();
+}
+
+function unir(piezas, opciones) {
+  const texto = piezas.join(" ");
+  if (opciones?.conservarSaltos) {
+    return texto
+      .split(/\r?\n/u)
+      .map(normalizarFrase)
+      .filter((renglon) => palabra.test(renglon))
+      .join("\n");
+  }
+  const resuelto = opciones?.recomponerCortes
+    ? texto.replace(
+        /([\p{L}\p{M}]+)([-\u00ad])[ \t]*\r?\n[ \t]*(?=\p{Ll})/gu,
+        (_, anterior, guion) => {
+          const compuesto =
+            /^(?:te[oó]ric[oa]|f[ií]sic[oa]|hist[oó]ric[oa]|art[ií]stic[oa]|jur[ií]dic[oa]|pol[ií]tic[oa]|t[eé]cnic[oa]|cient[ií]fic[oa])$/iu.test(
+              anterior,
+            );
+          return anterior + (compuesto && guion === "-" ? "-" : "");
+        },
+      )
+    : texto;
+  return normalizarFrase(resuelto);
 }
 
 function validarFragmentos(bloque) {
@@ -86,7 +109,10 @@ export function prepararEnsayo(bloque, opciones) {
     if (narrarAcotaciones) salida.eventos = direcciones.map(guia);
     return salida;
   }
-  const hablado = unir(partes.filter((f) => f.tipo === "hablado").map((f) => f.texto));
+  const hablado = unir(
+    partes.filter((f) => f.tipo === "hablado").map((f) => f.texto),
+    opciones,
+  );
   if (palabra.test(hablado)) salida.textoHablado = hablado;
   if (personajeUsuario !== null && bloque.hablantes.includes(personajeUsuario)) {
     if (narrarAcotaciones) salida.eventos = direcciones.map(guia);
@@ -107,7 +133,7 @@ export function prepararEnsayo(bloque, opciones) {
   }
   let acumulado = [];
   function emitirVoz() {
-    const texto = unir(acumulado);
+    const texto = unir(acumulado, opciones);
     if (palabra.test(texto))
       salida.eventos.push({ canal: "personaje", hablantes: bloque.hablantes, texto });
     acumulado = [];

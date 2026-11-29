@@ -1,8 +1,18 @@
 /* eslint-disable @typescript-eslint/ban-ts-comment */
 // @ts-nocheck
 // Núcleo de referencia. Cada entrada es un bloque con el orden de lectura resuelto.
-const clave = (s) => s.normalize("NFC").trim().replace(/\s+/gu, " ").toLocaleLowerCase("es");
-const forma = (s) => clave(s).normalize("NFD").replace(/\p{M}/gu, "");
+import {
+  clavePersonaje,
+  claveSinAcentos,
+  detectarDivision,
+  encabezadoDeReparto,
+  expandirTratamiento,
+  marcaDeVerso,
+  normalizar as forma,
+  transicionDeEscena,
+} from "./formatos";
+import type { TextoBloque } from "./bloques";
+
 const letras = /[\p{L}\p{N}]/u;
 const cierres = { "(": ")", "[": "]" };
 const comillas = { "«": "»", "“": "”", "‘": "’", '"': '"' };
@@ -52,7 +62,10 @@ function clasificarClausula(texto, indice) {
       /^(?:para (?:lograr|conseguir|evitar|impedir|convencer|persuadir|ocultar|tranquilizar)\p{L}*|(?:objetivo|intencion)\s*:)/u,
       "objetivo",
     ],
-    [/^(?:con (?:miedo|ternura|rabia|tristeza|alegria|temor|ira)|emocion\s*:)/u, "emocion"],
+    [
+      /^(?:con (?:miedo|ternura|rabia|tristeza|alegria|temor|ira)|enojad[oa]\b|furios[oa]\b|nervios[oa]\b|emocion\s*:)/u,
+      "emocion",
+    ],
     [
       /^(?:en voz (?:baja|alta)|en un susurro|susurrando|a gritos|gritando|en tono\b|con ironia|con sarcasmo|entre dientes|tono\s*:)/u,
       "modo_de_decir",
@@ -73,7 +86,7 @@ function clasificarClausula(texto, indice) {
   ];
   const etiquetas = reglas.filter(([patron]) => patron.test(s)).map(([, tipo]) => tipo);
   const destino = /^a (.+)$/iu.exec(texto.trim());
-  if ((destino && indice.has(clave(destino[1]))) || /^al oido de .+/u.test(s))
+  if ((destino && resolverHablantes(destino[1], indice).length) || /^al oido de .+/u.test(s))
     etiquetas.push("destinatario");
   if (!etiquetas.length) return { tipo: "revision", etiquetas: [] };
   return { tipo: etiquetas.includes("senal_tecnica") ? "tecnica" : "acotacion", etiquetas };
@@ -160,46 +173,80 @@ function separarIncisos(
 
 function indiceDelReparto(reparto) {
   const indice = new Map();
-  for (const { id, nombre, alias = [] } of reparto)
+  for (const { id, nombre, alias = [] } of reparto) {
     for (const variante of [nombre, ...alias]) {
-      const k = clave(variante);
-      if (!indice.has(k)) indice.set(k, new Set());
-      indice.get(k).add(id);
+      for (const k of [clavePersonaje(variante), "sin acento: " + claveSinAcentos(variante)]) {
+        if (!indice.has(k)) indice.set(k, new Set());
+        indice.get(k).add(id);
+      }
     }
+  }
   return indice;
 }
 
 function resolverHablantes(nombre, indice) {
-  const exacto = indice.get(clave(nombre));
+  const buscar = (valor) =>
+    indice.get(clavePersonaje(valor)) ?? indice.get("sin acento: " + claveSinAcentos(valor));
+  const exacto = buscar(nombre);
   if (exacto) return exacto.size === 1 ? [...exacto] : [];
   const nombres = nombre.split(/\s+(?:y|e)\s+/iu);
   if (nombres.length === 1) return [];
-  const ids = nombres.map((n) => indice.get(clave(n)));
+  const ids = nombres.map(buscar);
   if (ids.some((s) => !s || s.size !== 1)) return [];
   return [...new Set(ids.flatMap((s) => [...s]))];
 }
 
-function interpretarRotulo(original, indice, incisosDudososComoAcotacion) {
-  // Conservar índices incluso con negritas Markdown y con indicaciones antes de ":".
-  const r =
-    /^([^\n\r:–—]{1,145}?)(?:[ \t]*:\s*|\.\s*[—–-]\s*|[ \t]+[—–-][ \t]+|\.[ \t]+|\.[ \t]*(?=\r?\n)|[ \t]*\r?\n)/u.exec(
-      original,
-    );
-  if (!r) return null;
-  const prefijo = r[1];
-  const i = prefijo.search(/[[(]/u);
-  const nombre = (i < 0 ? prefijo : prefijo.slice(0, i)).replace(/\*/gu, "").trim();
-  const hablantes = resolverHablantes(nombre, indice);
-  if (!hablantes.length) return null;
-  const hasta = prefijo.replace(/[\s*]+$/u, "").length;
-  let inicio = r[0].length;
-  if (original.startsWith("**", inicio) && prefijo.trimStart().startsWith("**")) inicio += 2;
-  return {
-    hablantes,
-    inicio,
-    marcas:
-      i < 0 ? [] : separarIncisos(original, i, hasta, indice, true, incisosDudososComoAcotacion),
-  };
+function enMayusculas(texto: string) {
+  return /\p{Lu}/u.test(texto) && texto === texto.toLocaleUpperCase("es");
+}
+
+function leerRotulo(original, indice = new Map()) {
+  const finRenglon = original.indexOf("\n");
+  const fin = finRenglon < 0 ? original.length : finRenglon;
+  function candidato(hasta, inicio, separador) {
+    const prefijo = original.slice(0, hasta);
+    const marca = prefijo.search(/[[(]/u);
+    const nombre = (marca < 0 ? prefijo : prefijo.slice(0, marca)).replace(/\*/gu, "").trim();
+    if (!resolverHablantes(nombre, indice).length && !posibleNombre(nombre)) return null;
+    if (original.startsWith("**", inicio) && prefijo.trimStart().startsWith("**")) inicio += 2;
+    while (inicio < original.length && /\s/u.test(original[inicio])) inicio++;
+    return {
+      nombre,
+      separador,
+      inicio,
+      marca,
+      finMarca: prefijo.replace(/[\s*]+$/u, "").length,
+    };
+  }
+
+  for (let i = 0; i < Math.min(fin, 150); i++) {
+    const valor = original[i];
+    if (cierres[valor]) {
+      const cierre = hastaCierre(original, i, fin);
+      if (cierre < 0) return null;
+      i = cierre - 1;
+    } else if (valor === ":") {
+      return candidato(i, i + 1, "colon");
+    } else if (valor === "." && original[i - 1] !== "." && original[i + 1] !== ".") {
+      const anterior = original.slice(0, i).replace(/\*/gu, "").trim();
+      if (/^d(?:ña|\.?ª)?$/iu.test(anterior) && /^[ \t]+\p{Lu}/u.test(original.slice(i + 1)))
+        continue;
+      const resto = original.slice(i + 1, fin);
+      const raya = /^[ \t]*[—–-][ \t]*/u.exec(resto);
+      if (raya) return candidato(i, i + 1 + raya[0].length, "raya");
+      if (/^(?:[ \t]|\*\*|$)/u.test(resto)) return candidato(i, i + 1, "punto");
+    } else if (
+      /[—–-]/u.test(valor) &&
+      /[ \t]/u.test(original[i - 1] ?? "") &&
+      (valor !== "-" || i + 1 === fin || /[ \t]/u.test(original[i + 1]))
+    ) {
+      return candidato(i, i + 1, "raya");
+    }
+  }
+  const rotulo = candidato(fin, fin, "renglon");
+  if (!rotulo) return null;
+  const conocido = resolverHablantes(rotulo.nombre, indice).length;
+  return conocido || enMayusculas(rotulo.nombre) ? rotulo : null;
 }
 
 const tiposCampo = new Map([
@@ -218,20 +265,23 @@ const asuntoTecnico =
   /^(?:audio|sonido|musica|luz|luces|iluminacion|sfx|fx|lx|proyeccion)(?:\s+\d+)?$/u;
 const campoEditorial =
   /^(?:personajes|reparto|ficha tecnica|sinopsis|autor(?:a)?|lugar(?: en (?:el )?que (?:transcurre la accion|se desarrolla la obra))?|tiempo|escenografia|vestuario|duracion|titulo)$/u;
-const division =
-  /^(?:(?:acto|escena|cuadro|jornada|secuencia)\s+(?:\d+|[ivxlcdm]+|primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|unic[oa])|(?:primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa])\s+(?:acto|escena|jornada|cuadro))(?=$|[\s.:—–-])/u;
-const transicionDeEscena = /^en la (?:siguiente|proxima|nueva) escena(?=$|[ ,.:])/u;
 const acotacionEscenica =
-  /^(?:se (?:abre|cierra) el telon|se apagan las luces|entra en escena|aparece\b.{0,60}\ben escena|(?:los|las) [\p{L}]+ salen de (?:la|el)|al rato [\p{L}]+ (?:baja|sube|sale|vuelve))\b/u;
+  /^(?:se (?:abre|cierra|baja|levanta) el tel[oó]n|se (?:apagan|encienden|aten[uú]an) las luces|entra en escena|aparece\b.{0,60}\ben escena|(?:los|las) [\p{L}]+ salen de (?:la|el)|al rato [\p{L}]+ (?:baja|sube|sale|vuelve)|se (?:sienta|levanta|acerca|aleja|gira|arrodilla|queda inm[oó]vil)|se (?:oye|escucha|escuchan|oyen)|aparta la silla|deja (?:una|un|la|el)\s+.+\s+sobre (?:la|el)|cae el tel[oó]n|(?:breve |larga )?(?:pausa|silencio)(?=[.!…]|$)|oscuro(?: total)?(?=[.!…]|$)|(?:sube|baja) la m[uú]sica)\b/u;
+function esMovimientoConNombre(texto: string) {
+  const movimiento = /^(?:entran?|salen?)\s+(\p{L})/iu.exec(texto);
+  return Boolean(movimiento && /\p{Lu}/u.test(movimiento[1]));
+}
 
 function posibleNombre(s, enLista = false) {
   if (!s || s.length > 65 || s.split(/\s+/u).length > 6) return false;
   const n = forma(s);
   if (
-    division.test(n) ||
+    detectarDivision(s) ||
+    acotacionEscenica.test(n) ||
+    esMovimientoConNombre(s) ||
     tiposCampo.has(n) ||
     campoEditorial.test(n) ||
-    asuntoTecnico.test(n) ||
+    (!enLista && asuntoTecnico.test(n)) ||
     /^(?:nota|notas|direccion|continua|fin|guion|prologo|epilogo|introduccion|guia de montaje)$/u.test(
       n,
     )
@@ -241,62 +291,177 @@ function posibleNombre(s, enLista = false) {
     .split(/\s+/u)
     .every(
       (p) =>
-        /^(?:de|del|la|las|el|los|en)$/iu.test(p) ||
+        /^(?:de|del|la|las|el|los|en|y|e|d\.|d\.?ª\.?|dña\.?)$/iu.test(p) ||
         (enLista ? /^[\p{L}][\p{L}\p{M}.'’-]*$/u : /^\p{Lu}[\p{L}\p{M}.'’-]*$/u).test(p) ||
         /^\d+$/u.test(p),
     );
 }
 
-// Se invoca por obra. Las propuestas llevan evidencia para revisión; la aplicación asigna los IDs.
-export function proponerReparto(bloques) {
-  const porNombre = new Map();
-  function registrar(nombre, blockId, cita, clase) {
-    if (!posibleNombre(nombre, clase === "reparto")) return;
-    const k = clave(nombre);
-    if (!porNombre.has(k)) porNombre.set(k, { nombre, evidencias: [] });
-    porNombre.get(k).evidencias.push({ blockId, cita, clase });
-  }
-  function registrarLista(texto, id) {
-    for (const entrada of texto.split(/[,;\n]|\s+(?:y|e)\s+/iu)) {
-      const cita = entrada.trim().replace(/[.;]$/u, "");
-      const etiqueta = cita
-        .replace(/^(?:[-•●*]\s*)/u, "")
-        .split(/\s+[—–-]\s+/u)[0]
-        .trim();
-      const familiar = /^su (mamá|papá|madre|padre)$/iu.exec(etiqueta);
-      const nombre = familiar
-        ? familiar[1][0].toLocaleUpperCase("es") + familiar[1].slice(1)
-        : etiqueta;
-      registrar(nombre, id, cita, "reparto");
+function nombresEnLista(texto) {
+  const nombres = [];
+  for (const ficha of texto.split(/[;\n]/u)) {
+    for (const [indice, campo] of ficha.split(",").entries()) {
+      const contenido = campo.trim();
+      if (
+        indice &&
+        /^\p{Ll}[\p{L}\p{M}-]*\s/u.test(contenido) &&
+        !/^su (?:mamá|papá|madre|padre)(?=$|\s)/iu.test(contenido)
+      )
+        break;
+      const antesDeDescripcion = contenido.split(/\s+[—–-]\s+|\s+[[(]/u)[0];
+      for (const entrada of antesDeDescripcion.split(/\s+(?:y|e)\s+/iu)) {
+        const cita = entrada.trim().replace(/[.;]$/u, "");
+        const etiqueta = cita.replace(/^(?:[-–—•●*]\s+|\d+[.)]\s+)/u, "");
+        const familiar = /^su (mamá|papá|madre|padre)$/iu.exec(etiqueta);
+        const nombre = familiar
+          ? familiar[1][0].toLocaleUpperCase("es") + familiar[1].slice(1)
+          : etiqueta;
+        if (/^\p{Ll}.*\s/u.test(nombre) || !posibleNombre(nombre, true)) continue;
+        nombres.push({ nombre, cita });
+      }
     }
+  }
+  return nombres;
+}
+
+const viñeta = /^\s*(?:[-–—•●*]\s+|\d+[.)]\s+)/u;
+const esFinLista =
+  /^(?:gui[oó]n|fin(?: de la (?:obra|escena)| del (?:acto|cuadro))?|di[aá]logo|acotaciones)\s*[.:]?$/iu;
+
+export function leerRepartoDeclarado(bloques: readonly TextoBloque[]) {
+  const entradas: Array<{ nombre: string; cita: string; blockId: string }> = [];
+  const ids = new Set<string>();
+  function guardar(bloque: TextoBloque, nombres: ReturnType<typeof nombresEnLista>) {
+    ids.add(bloque.id);
+    for (const entrada of nombres) entradas.push({ ...entrada, blockId: bloque.id });
   }
 
   for (const [indice, bloque] of bloques.entries()) {
-    const { id, texto } = bloque;
-    const lista = /^\s*(?:personajes|reparto)\s*:\s*([\s\S]*)$/iu.exec(texto);
-    if (lista) {
-      registrarLista(lista[1], id);
-      for (const renglon of bloques.slice(indice + 1)) {
-        if (!/^\s*[-●•*]\s+\S/u.test(renglon.texto)) break;
-        registrarLista(renglon.texto, renglon.id);
-      }
-      continue;
+    const cabecera = encabezadoDeReparto.exec(bloque.texto.trim());
+    if (!cabecera) continue;
+    const enEncabezado = nombresEnLista(cabecera[1] ?? "");
+    guardar(bloque, enEncabezado);
+    const vistos = new Set(enEncabezado.map(({ nombre }) => clavePersonaje(nombre)));
+    for (let i = indice + 1; i < bloques.length; i++) {
+      const fila = bloques[i];
+      const texto = fila.texto.trim();
+      if (detectarDivision(texto) || esFinLista.test(texto) || encabezadoDeReparto.test(texto))
+        break;
+      const marcada = viñeta.test(texto);
+      if (!marcada && (enEncabezado.length || /[:!?¿¡]/u.test(texto))) break;
+      const nombres = nombresEnLista(texto);
+      if (!nombres.length || nombres.some(({ nombre }) => vistos.has(clavePersonaje(nombre))))
+        break;
+      // Con rótulo de reparto se aceptan nombres desnudos y fichas con descripción.
+      if (!marcada && !/[,([]|\s[—–-]\s/u.test(texto) && !posibleNombre(texto, true)) break;
+      guardar(fila, nombres);
+      for (const { nombre } of nombres) vistos.add(clavePersonaje(nombre));
     }
-    const primera = texto.trim().split(/\r?\n/u)[0].trim();
-    const etiqueta = /^([^:–—\n]{1,80}?)(?:[ \t]*:|\.[ \t]*[—–-]|[ \t]+[—–][ \t]+)/u.exec(primera);
-    const literal = (etiqueta ? etiqueta[1] : primera).replace(/\*/gu, "").split(/[[(]/u)[0].trim();
-    const mayusculasConParlamento =
-      primera !== texto.trim() && literal === literal.toLocaleUpperCase("es");
-    if (etiqueta || mayusculasConParlamento) registrar(literal, id, literal, "rotulo");
   }
-  return [...porNombre.values()].map((p) => ({
-    ...p,
-    apoyo: p.evidencias.some((e) => e.clase === "reparto")
-      ? "declarado"
-      : new Set(p.evidencias.map((e) => e.blockId)).size > 1
-        ? "rotulo_repetido"
-        : "rotulo_aislado",
-  }));
+
+  // Sin encabezado, exigir una lista consecutiva con viñetas o descripciones
+  // antes de la primera división explícita.
+  if (!ids.size) {
+    const limite = bloques.findIndex(({ texto }) => detectarDivision(texto));
+    if (limite > 1 && limite <= 20) {
+      const candidatas = bloques.slice(0, limite);
+      const primera = candidatas.findIndex(
+        ({ texto }) => viñeta.test(texto) || /,\s*\p{Ll}[\p{L}]+\s/u.test(texto),
+      );
+      const lista = primera < 0 ? [] : candidatas.slice(primera);
+      if (
+        lista.length >= 2 &&
+        lista.every(
+          ({ texto }) =>
+            !/[:!?¿¡]/u.test(texto) &&
+            (viñeta.test(texto) || /,\s*\p{Ll}/u.test(texto)) &&
+            nombresEnLista(texto).length,
+        )
+      ) {
+        for (const bloque of lista) guardar(bloque, nombresEnLista(bloque.texto));
+      }
+    }
+  }
+  return { entradas, ids };
+}
+
+export const UMBRAL_CONFIANZA = 75;
+
+// Se invoca por obra. La evidencia se conserva para la revisión.
+export function proponerReparto(bloques) {
+  const porNombre = new Map();
+  const declaradosSinAcentos = new Map<string, Set<string>>();
+  const reparto = leerRepartoDeclarado(bloques);
+  function registrar(nombre, blockId, cita, clase, separador) {
+    nombre = expandirTratamiento(nombre);
+    let k = clavePersonaje(nombre);
+    const sinAcentos = claveSinAcentos(nombre);
+    const declarados = declaradosSinAcentos.get(sinAcentos) ?? new Set<string>();
+    if (clase === "reparto") {
+      declarados.add(k);
+      declaradosSinAcentos.set(sinAcentos, declarados);
+    } else if (!porNombre.has(k) && declarados.size) {
+      if (declarados.size > 1) return;
+      k = [...declarados][0];
+    }
+    if (!porNombre.has(k)) porNombre.set(k, { nombre, evidencias: [], separadores: new Set() });
+    const propuesta = porNombre.get(k);
+    propuesta.evidencias.push({ blockId, cita, clase });
+    if (separador) propuesta.separadores.add(separador);
+  }
+  for (const entrada of reparto.entradas)
+    registrar(entrada.nombre, entrada.blockId, entrada.cita, "reparto");
+
+  for (const [indice, bloque] of bloques.entries()) {
+    if (reparto.ids.has(bloque.id)) continue;
+    const rotulo = leerRotulo(bloque.texto);
+    if (
+      !rotulo ||
+      (rotulo.separador === "punto" && rotulo.nombre !== rotulo.nombre.toLocaleUpperCase("es"))
+    )
+      continue;
+    if (rotulo.separador === "renglon" && rotulo.inicio === bloque.texto.length) {
+      const siguiente = bloques[indice + 1];
+      if (
+        !siguiente ||
+        reparto.ids.has(siguiente.id) ||
+        detectarDivision(siguiente.texto) ||
+        encabezadoDeReparto.test(siguiente.texto)
+      )
+        continue;
+      const rotuloSiguiente = leerRotulo(siguiente.texto);
+      if (
+        rotuloSiguiente &&
+        (rotuloSiguiente.separador === "colon" || rotuloSiguiente.separador === "raya")
+      )
+        continue;
+    }
+    registrar(rotulo.nombre, bloque.id, rotulo.nombre, "rotulo", rotulo.separador);
+  }
+  const independientes = [...porNombre.values()].filter((p) => p.separadores.has("renglon")).length;
+  return [...porNombre.values()].map(({ nombre, evidencias, separadores }) => {
+    const declarado = evidencias.some((e) => e.clase === "reparto");
+    const repetido = new Set(evidencias.map((e) => e.blockId)).size > 1;
+    const escrito = separadores.has("colon") || separadores.has("raya");
+    let confianza = 60;
+    if (declarado) confianza = 98;
+    else if (repetido) confianza = 93;
+    else if (escrito) confianza = reparto.entradas.length ? 80 : 89;
+    else if (
+      !reparto.entradas.length &&
+      separadores.has("punto") &&
+      nombre === nombre.toLocaleUpperCase("es")
+    )
+      confianza = 80;
+    else if (separadores.has("renglon") && independientes > 1)
+      confianza = reparto.entradas.length ? 72 : 84;
+    return {
+      nombre,
+      evidencias,
+      apoyo: declarado ? "declarado" : repetido ? "rotulo_repetido" : "rotulo_aislado",
+      confianza,
+    };
+  });
 }
 
 export function analizarBloque(original, opciones) {
@@ -326,21 +491,40 @@ export function analizarBloque(original, opciones) {
       { ambito, origen: "explicita" },
     );
   }
-  if (campo && asuntoTecnico.test(nombreCampo))
+  if (campo && asuntoTecnico.test(nombreCampo) && !resolverHablantes(campo[1], indice).length)
     return bloque("tecnica", todo("tecnica", "senal_tecnica"));
   if (campo && campoEditorial.test(nombreCampo))
     return bloque("metadato", todo("metadato", nombreCampo));
-  if (lineaUnica && /^(?:gui[oó]n|fin(?: de la obra)?)\s*[.:]?$/u.test(encabezado))
+  if (
+    encabezadoDeReparto.test(original.trim()) ||
+    (lineaUnica && (esFinLista.test(encabezado) || marcaDeVerso.test(encabezado)))
+  )
     return bloque("metadato", todo("metadato"));
-  if (lineaUnica && division.test(encabezado)) return bloque("estructura", todo("estructura"));
+  const division = lineaUnica && detectarDivision(original);
+  if (division) return bloque("estructura", todo("estructura"), [], { division });
   if (transicionDeEscena.test(encabezado)) return bloque("transicion", todo("estructura"));
 
-  const rotulo = interpretarRotulo(original, indice, incisosDudososComoAcotacion);
-  if (rotulo)
+  const rotulo = leerRotulo(original, indice);
+  const hablantes = rotulo ? resolverHablantes(rotulo.nombre, indice) : [];
+  if (rotulo && hablantes.length) {
+    const marcas =
+      rotulo.marca < 0
+        ? []
+        : separarIncisos(
+            original,
+            rotulo.marca,
+            rotulo.finMarca,
+            indice,
+            true,
+            incisosDudososComoAcotacion,
+          );
+    const datos = { separador: rotulo.separador };
+    if (rotulo.separador === "renglon" && lineaUnica && !marcas.length)
+      return bloque("rotulo", todo("rotulo"), hablantes, datos);
     return bloque(
       "turno",
       [
-        ...rotulo.marcas,
+        ...marcas,
         ...separarIncisos(
           original,
           rotulo.inicio,
@@ -350,12 +534,10 @@ export function analizarBloque(original, opciones) {
           incisosDudososComoAcotacion,
         ),
       ],
-      rotulo.hablantes,
+      hablantes,
+      datos,
     );
-  if (lineaUnica && resolverHablantes(original.trim(), indice).length)
-    return bloque("rotulo", todo("rotulo"), resolverHablantes(original.trim(), indice));
-  // Un nombre desconocido o ambiguo no hereda la voz del turno anterior.
-  if (campo || /^[ \t]*[—–]/u.test(original)) return bloque("revision", todo("revision"));
+  }
   const sinEspacios = original.trim();
   if (/^[[(]/u.test(sinEspacios)) {
     const desde = original.indexOf(sinEspacios);
@@ -381,8 +563,14 @@ export function analizarBloque(original, opciones) {
         partes.filter((p) => p.tipo !== "hablado"),
       );
   }
-  if (acotacionEscenica.test(encabezado))
+  if (acotacionEscenica.test(encabezado) || esMovimientoConNombre(sinEspacios))
     return bloque("acotacion", todo("acotacion", "escena"), [], { escenica: true });
+  if (rotulo || /^[ \t]*[—–]/u.test(original))
+    return bloque("revision", todo("revision"), [], {
+      rotuloDesconocido: true,
+      rotuloEnMayusculas: Boolean(rotulo && enMayusculas(rotulo.nombre)),
+      separador: rotulo?.separador,
+    });
   // El llamador solo pasa una continuación cuando el maquetado y el contexto la confirman.
   const idsConocidos = new Set(reparto.map((p) => p.id));
   if (continuacionDe.length && continuacionDe.every((id) => idsConocidos.has(id)))

@@ -48,6 +48,7 @@ export type ScriptRules = z.infer<typeof ScriptRulesSchema>;
 
 export interface RawPdfLine {
   page: number;
+  pageHeight?: number;
   y: number;
   x: number;
   text: string;
@@ -287,7 +288,11 @@ function detectTwoColumnGutter(fragments: PdfFragment[], pageWidth: number): num
  * Agrupa fragmentos de una sola columna horizontalmente (misma Y con tolerancia de 2.5pt)
  * y los ordena de arriba hacia abajo (Y descendente) y de izquierda a derecha (X ascendente).
  */
-function groupFragmentsIntoLines(items: PdfFragment[], pageNum: number): RawPdfLine[] {
+function groupFragmentsIntoLines(
+  items: PdfFragment[],
+  pageNum: number,
+  pageHeight: number,
+): RawPdfLine[] {
   const rowMap = new Map<number, { x: number; text: string }[]>();
 
   for (const item of items) {
@@ -312,6 +317,7 @@ function groupFragmentsIntoLines(items: PdfFragment[], pageNum: number): RawPdfL
 
     result.push({
       page: pageNum,
+      pageHeight,
       y,
       x: frags[0].x,
       text: rowText,
@@ -391,15 +397,15 @@ export async function extractGeometricLines(pdfBuffer: Uint8Array): Promise<RawP
       const leftColumnFragments = leftItems.filter((f) => !headerFragments.includes(f));
       const rightColumnFragments = rightItems.filter((f) => !headerFragments.includes(f));
 
-      const headerLines = groupFragmentsIntoLines(headerFragments, pageNum);
-      const leftLines = groupFragmentsIntoLines(leftColumnFragments, pageNum);
-      const rightLines = groupFragmentsIntoLines(rightColumnFragments, pageNum);
+      const headerLines = groupFragmentsIntoLines(headerFragments, pageNum, viewport.height);
+      const leftLines = groupFragmentsIntoLines(leftColumnFragments, pageNum, viewport.height);
+      const rightLines = groupFragmentsIntoLines(rightColumnFragments, pageNum, viewport.height);
 
       // Flujo de lectura natural: Primero encabezado general, luego Columna 1 completa, luego Columna 2 completa
       lines.push(...headerLines, ...leftLines, ...rightLines);
     } else {
       // PÁGINA EN UNA SOLA COLUMNA:
-      const singleLines = groupFragmentsIntoLines(fragments, pageNum);
+      const singleLines = groupFragmentsIntoLines(fragments, pageNum, viewport.height);
       lines.push(...singleLines);
     }
   }

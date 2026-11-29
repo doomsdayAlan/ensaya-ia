@@ -182,6 +182,7 @@ export function saveLocalScriptSetup(setup: ScriptSetup) {
   const library = readLibrary();
   library.scripts = [script, ...library.scripts.filter((item) => item.id !== script.id)];
   library.setups[script.id] = {
+    ...setup,
     script,
     scenes: setup.scenes,
     scene: setup.scene ?? setup.scenes[0] ?? null,

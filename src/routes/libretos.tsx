@@ -79,7 +79,7 @@ function formatDialogueFromSetup(setup: ScriptSetup): string {
     list.push(line);
     byScene.set(line.scene_id, list);
   }
-  const blocks: string[] = [];
+  const blocks: string[] = setup.lines.some((line) => line.text.includes("\n")) ? ["Verso"] : [];
   for (const scene of setup.scenes) {
     blocks.push(scene.title);
     if (scene.location) blocks.push("Lugar: " + scene.location);
@@ -743,7 +743,14 @@ function Libretos() {
                 </p>
                 <ul className="mt-2 space-y-2 text-xs">
                   {reviewResult.setup.fragmentosPorRevisar?.map((texto, index) => (
-                    <li key={index}>{texto}</li>
+                    <li key={index}>
+                      {texto}
+                      {reviewResult.setup.revisionImportacion?.[index] && (
+                        <span className="ml-2 text-muted-foreground">
+                          ({reviewResult.setup.revisionImportacion[index].confianza}/100)
+                        </span>
+                      )}
+                    </li>
                   ))}
                 </ul>
               </details>

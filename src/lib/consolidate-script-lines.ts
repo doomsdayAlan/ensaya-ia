@@ -19,9 +19,17 @@ export function consolidateScriptLines(
       !line.cue;
 
     if (sameSpeaker) {
-      const sep = last.text.endsWith("-") ? "" : " ";
+      const sep =
+        last.text.includes("\n") || line.text.includes("\n")
+          ? "\n"
+          : last.text.endsWith("-")
+            ? ""
+            : " ";
       last.text = `${last.text.trim()}${sep}${line.text.trim()}`;
       last.duration_seconds = (last.duration_seconds || 3) + (line.duration_seconds || 3);
+      if (line.confianza !== undefined) {
+        last.confianza = Math.min(last.confianza ?? line.confianza, line.confianza);
+      }
     } else {
       consolidated.push({ ...line });
     }

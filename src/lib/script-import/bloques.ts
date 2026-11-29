@@ -1,26 +1,85 @@
 import type { RawPdfLine } from "../ai/script-parser";
+import { detectarDivision, encabezadoDeReparto, normalizar, transicionDeEscena } from "./formatos";
 
-export type TextoBloque = { id: string; texto: string; inicioParrafo?: boolean };
+export type TextoBloque = { id: string; texto: string; inicioParrafo?: boolean; pagina?: number };
+
+const etiquetaPagina = /^(?:p[aá]g(?:ina)?\.?\s+)\d{1,4}(?:\s*(?:de|\/)\s*\d{1,4})?\s*$/iu;
+const contadorPagina =
+  /^(?:[-–—]\s*)?(?:\d{1,4}|[IVXLCDM]{1,8})(?:\s*\/\s*\d{1,4})?(?:\s*[-–—])?$/iu;
 
 export function bloquesDesdeTexto(rawText: string): TextoBloque[] {
   const bloques: TextoBloque[] = [];
-  let inicioParrafo = true;
-  for (const texto of rawText.replace(/\r\n?|\f/gu, "\n").split("\n")) {
-    if (!texto.trim()) {
-      inicioParrafo = true;
-      continue;
+  const paginas = rawText.replace(/\r\n?/gu, "\n").split("\f");
+  for (const [indice, pagina] of paginas.entries()) {
+    let inicioParrafo = indice === 0;
+    for (const renglon of pagina.trim().split("\n")) {
+      const texto = renglon.trim();
+      if (!texto) {
+        inicioParrafo = true;
+        continue;
+      }
+      if (etiquetaPagina.test(texto)) continue;
+      bloques.push({
+        id: "b" + (bloques.length + 1),
+        texto,
+        inicioParrafo,
+        ...(paginas.length > 1 ? { pagina: indice + 1 } : {}),
+      });
+      inicioParrafo = false;
     }
-    bloques.push({ id: "b" + (bloques.length + 1), texto: texto.trim(), inicioParrafo });
-    inicioParrafo = false;
   }
   return bloques;
 }
 
+function limpiarMargenesPdf(lineas: RawPdfLine[]): RawPdfLine[] {
+  const extremos = new Map<number, { max: number; min: number }>();
+  for (const { page, y } of lineas) {
+    const actual = extremos.get(page);
+    extremos.set(page, { max: Math.max(y, actual?.max ?? y), min: Math.min(y, actual?.min ?? y) });
+  }
+  const grupos = new Map<string, RawPdfLine[]>();
+  const ruido = new Set<RawPdfLine>();
+  for (const linea of lineas) {
+    const { text, page, y, pageHeight } = linea;
+    const limpio = text.trim();
+    const extremo = extremos.get(page)!;
+    const arriba = pageHeight ? y >= pageHeight * 0.91 : y === extremo.max;
+    const abajo = pageHeight ? y <= pageHeight * 0.09 : y === extremo.min && y < 75;
+    if (etiquetaPagina.test(limpio) || ((arriba || abajo) && contadorPagina.test(limpio))) {
+      ruido.add(linea);
+      continue;
+    }
+    // Conservar controles y rótulos explícitos incluso en la primera línea de una página.
+    if (
+      (!arriba && !abajo) ||
+      detectarDivision(limpio) ||
+      encabezadoDeReparto.test(limpio) ||
+      rotulo.test(limpio) ||
+      /^[[(]/u.test(limpio) ||
+      (!pageHeight && !/\s/u.test(limpio))
+    )
+      continue;
+    const etiqueta = normalizar(limpio).replace(/(?:\s*[|–—-]\s*|\s+)\d{1,4}$/u, "");
+    const clave = (arriba ? "encabezado " : "pie ") + etiqueta;
+    const alineadas = grupos.get(clave) ?? [];
+    for (const otra of alineadas) {
+      if (otra.page !== page && Math.abs(otra.x - linea.x) <= 16 && Math.abs(otra.y - y) <= 12) {
+        ruido.add(linea);
+        ruido.add(otra);
+      }
+    }
+    alineadas.push(linea);
+    grupos.set(clave, alineadas);
+  }
+  return lineas.filter((linea) => !ruido.has(linea));
+}
+
 export function bloquesDesdePdf(lineas: RawPdfLine[]): TextoBloque[] {
+  const contenido = limpiarMargenesPdf(lineas);
   const distancias = new Map<number, number[]>();
-  for (let i = 1; i < lineas.length; i++) {
-    const anterior = lineas[i - 1];
-    const actual = lineas[i];
+  for (let i = 1; i < contenido.length; i++) {
+    const anterior = contenido[i - 1];
+    const actual = contenido[i];
     const distancia = anterior.y - actual.y;
     if (actual.page !== anterior.page || distancia < 5) continue;
     const lista = distancias.get(actual.page) ?? [];
@@ -32,20 +91,18 @@ export function bloquesDesdePdf(lineas: RawPdfLine[]): TextoBloque[] {
     lista.sort((a, b) => a - b);
     interlineado.set(pagina, lista[Math.floor((lista.length - 1) / 4)]);
   }
-  return lineas.map((linea, index) => {
-    const anterior = lineas[index - 1];
+  return contenido.map((linea, index) => {
+    const anterior = contenido[index - 1];
     const inicioParrafo =
       !anterior ||
       (anterior.page === linea.page &&
         anterior.y - linea.y > (interlineado.get(linea.page) ?? 16) * 1.65);
-    return { id: "b" + (index + 1), texto: linea.text, inicioParrafo };
+    return { id: "b" + (index + 1), texto: linea.text, inicioParrafo, pagina: linea.page };
   });
 }
 
 type Obra = { titulo: string; bloques: TextoBloque[] };
 
-const reparto = /^(?:personajes|reparto)\s*:/iu;
-const escena = /^(?:acto|escena|cuadro|jornada)\s|^en la siguiente escena\b/iu;
 const rotulo = /^\p{Lu}[\p{L}\p{M} .'-]{0,50}:\s*\S/u;
 
 function tituloDeObra(bloque: TextoBloque, juntoAlReparto: boolean) {
@@ -55,7 +112,12 @@ function tituloDeObra(bloque: TextoBloque, juntoAlReparto: boolean) {
     .trim()
     .replace(/\.$/u, "");
   if (!juntoAlReparto && !bloque.inicioParrafo) return "";
-  if (escena.test(texto) || /^(?:fin|gui[oó]n|introducci[oó]n)$/iu.test(texto)) return "";
+  if (
+    detectarDivision(texto) ||
+    transicionDeEscena.test(normalizar(texto)) ||
+    /^(?:fin|gui[oó]n|introducci[oó]n)$/iu.test(texto)
+  )
+    return "";
   const palabras = texto.split(/\s+/u).length;
   // Un rótulo en mayúsculas puede estar al comienzo de un párrafo de diálogo.
   if (
@@ -72,7 +134,7 @@ export function separarObras(bloques: TextoBloque[]): Obra[] {
   let ultimoReparto = -1;
   let ultimoParlamento = -1;
   for (const [indice, bloque] of bloques.entries()) {
-    if (!reparto.test(bloque.texto)) {
+    if (!encabezadoDeReparto.test(bloque.texto)) {
       if (
         rotulo.test(bloque.texto) &&
         !/^(?:lugar|intenci[oó]n|audio|luces)\b/iu.test(bloque.texto)

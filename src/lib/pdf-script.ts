@@ -31,7 +31,7 @@ export async function extractPdfContents(file: File): Promise<ScriptFileContents
   }
 
   const blocks = bloquesDesdePdf(lines);
-  return { rawText: blocks.map((block) => block.texto).join("\n"), blocks };
+  return { rawText: lines.map((line) => line.text).join("\n"), blocks };
 }
 
 export async function readScriptFile(file: File): Promise<string> {

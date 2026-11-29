@@ -79,6 +79,8 @@ export type TeleprompterRecordingRecord = Tables<"teleprompter_recordings">;
 
 export type ScriptLineWithCharacter = ScriptLineRecord & {
   character: CharacterRecord | null;
+  /** Evidencia de atribución al importar, de 0 a 100. */
+  confianza?: number;
 };
 
 export type RehearsalSummary = RehearsalSessionRecord & {
@@ -98,6 +100,11 @@ export type ScriptSetup = {
   characters: CharacterRecord[];
   lines: ScriptLineWithCharacter[];
   fragmentosPorRevisar?: string[];
+  revisionImportacion?: Array<{
+    texto: string;
+    confianza: number;
+    motivo: "hablante_dudoso" | "acotacion_incompleta" | "sin_atribucion";
+  }>;
 };
 
 export type ScriptDetails = {

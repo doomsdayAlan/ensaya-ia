@@ -150,6 +150,28 @@ test("Una acotación solo de Mateo no se pega al turno hablado de Mamá", () => 
   );
 });
 
+test("En la misma escena, la acotación sola de Mateo no pasa al cue de Mamá", () => {
+  const rawText = [
+    "Personajes: Mateo, Mamá y Papá.",
+    "Lugar en el que transcurre la acción: una casa.",
+    "Mateo: ¡Qué pereza! No tengo ganas de ponerme los calcetines, ni los",
+    "zapatos... ¡Ya sé lo que puedo hacer! Les haré a creer a mamá y papá que no sé ponerme solo los calcetines ni los zapatos.",
+    "Mateo: (Pone cara feliz pues ha logrado su objetivo).",
+    "Mamá: Mateo, ponte los calcetines.",
+  ].join("\n");
+  const setup = buildScriptSetupFromImportador(
+    { title: "Mateo y la acotación", rawText },
+    "usuario",
+  );
+  const mateo = setup.lines.find((line) => line.character?.name === "Mateo" && line.text.trim());
+  const mama = setup.lines.find(
+    (line) => line.character?.name === "Mamá" && /ponte los calcetines/u.test(line.text),
+  );
+  assert.ok(mateo);
+  assert.match(mateo?.cue ?? "", /Pone cara feliz pues ha logrado su objetivo/u);
+  assert.equal(mama?.cue, null);
+});
+
 test("Un compendio con repartos en viñetas distingue un rótulo en mayúsculas de un título", () => {
   const filas: RawPdfLine[] = [
     { page: 1, y: 700, x: 85, text: "El gato curioso" },
