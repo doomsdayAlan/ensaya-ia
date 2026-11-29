@@ -561,6 +561,36 @@ function ConfigEnsayo() {
   const humanAssignedCount = sessionRoles.length;
   const canStartRehearsal = humanAssignedCount >= 1 && !sceneHasNoLines && !setupLoading;
 
+  // Conteos de la escena seleccionada (misma regla de palabras que Reparto inteligente / actor-assignment).
+  const characterSceneStats = useMemo(() => {
+    const byId = new Map<string, { words: number; lines: number }>();
+    const characters = (setup?.characters || []).filter(Boolean);
+    const nameToId = new Map(
+      characters
+        .map((character) => {
+          const key = character.name?.trim().toUpperCase();
+          return key ? ([key, character.id] as const) : null;
+        })
+        .filter((entry): entry is readonly [string, string] => Boolean(entry)),
+    );
+
+    for (const line of setup?.lines ?? []) {
+      const byCharacterId =
+        line.character_id && characters.some((character) => character.id === line.character_id)
+          ? line.character_id
+          : null;
+      const byName = line.character?.name?.trim().toUpperCase();
+      const characterId = byCharacterId ?? (byName ? (nameToId.get(byName) ?? null) : null);
+      if (!characterId) continue;
+      const words = line.text.trim().split(/\s+/).filter(Boolean).length;
+      const current = byId.get(characterId) ?? { words: 0, lines: 0 };
+      current.words += words;
+      current.lines += 1;
+      byId.set(characterId, current);
+    }
+    return byId;
+  }, [setup?.characters, setup?.lines]);
+
   return (
     <AppShell>
       <TopBar />
@@ -1017,7 +1047,10 @@ function ConfigEnsayo() {
                             </span>
                           </div>
                           <div className="text-xs text-muted-foreground truncate">
-                            {character.role ?? "Sin rol"}
+                            {formatCharacterSceneSubtitle(
+                              character.role,
+                              characterSceneStats.get(character.id),
+                            )}
                           </div>
                         </div>
                       </button>
@@ -1355,6 +1388,23 @@ function SelectField({
       {selected?.sub && <p className="text-xs text-muted-foreground mt-1">{selected.sub}</p>}
     </div>
   );
+}
+
+/** Roles del pipeline antiguo tipo "42 palabras (1 escenas)"; no se muestran como etiqueta. */
+function isCountLikeRole(role: string): boolean {
+  return /^\d+\s+palabras(\s*\(\d+\s+escenas?\))?$/i.test(role.trim());
+}
+
+function formatCharacterSceneSubtitle(
+  role: string | null | undefined,
+  stats: { words: number; lines: number } | undefined,
+): string {
+  if (!stats || stats.lines === 0) return "Sin líneas en esta escena";
+  const roleText = role?.trim() ?? "";
+  if (roleText && !isCountLikeRole(roleText)) {
+    return `${roleText} · ${stats.words} palabras`;
+  }
+  return `${stats.words} palabras · ${stats.lines} líneas`;
 }
 
 function MiniValue({
