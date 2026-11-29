@@ -2277,27 +2277,32 @@ function Ensayo() {
                   {lastScore !== null ? ` · ${Math.round(lastScore * 100)}%` : ""}
                 </div>
               )}
-              {isRehearsing && !isPaused && isHumanTurn && multiHuman && !micArmed ? (
-                <button
-                  type="button"
-                  onClick={() => setMicArmed(true)}
-                  className="mt-2 inline-flex items-center gap-2 rounded-lg bg-primary-gradient px-3 py-2 text-xs font-medium text-primary-foreground shadow-glow"
-                >
-                  <Mic className="w-3.5 h-3.5" /> Listo
-                </button>
+              {(isRehearsing && !isPaused && isHumanTurn && multiHuman && !micArmed) ||
+              (lastTakeUrl && isGrupoMode && !isPresencial) ? (
+                <div className="mt-2 flex flex-col items-center gap-3">
+                  {isRehearsing && !isPaused && isHumanTurn && multiHuman && !micArmed ? (
+                    <button
+                      type="button"
+                      onClick={() => setMicArmed(true)}
+                      className="inline-flex items-center gap-2 rounded-lg bg-primary-gradient px-3 py-2 text-xs font-medium text-primary-foreground shadow-glow"
+                    >
+                      <Mic className="w-3.5 h-3.5" /> Listo
+                    </button>
+                  ) : null}
+                  {lastTakeUrl && isGrupoMode && !isPresencial ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const audio = new Audio(lastTakeUrl);
+                        void audio.play();
+                      }}
+                      className="text-xs text-primary hover:underline"
+                    >
+                      Reproducir última toma
+                    </button>
+                  ) : null}
+                </div>
               ) : null}
-              {lastTakeUrl && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const audio = new Audio(lastTakeUrl);
-                    void audio.play();
-                  }}
-                  className="mt-2 text-xs text-primary hover:underline"
-                >
-                  Reproducir última toma
-                </button>
-              )}
             </div>
             <div className="flex items-center gap-2">
               <ControlBtn icon={SkipBack} label="Retroceder línea" onClick={handleSkipBackward} />
