@@ -309,6 +309,20 @@ export async function asignarPersonaje(
   writeStore(store);
 }
 
+/** Quita el personaje de todos los miembros locales (p. ej. al eliminarlo del libreto). */
+export function liberarPersonajeEnGrupos(personajeId: string) {
+  if (!personajeId) return 0;
+  const store = readStore();
+  let changed = 0;
+  for (const miembro of store.miembros) {
+    if (miembro.personaje_id !== personajeId) continue;
+    miembro.personaje_id = null;
+    changed += 1;
+  }
+  if (changed) writeStore(store);
+  return changed;
+}
+
 export async function addLibretoAlGrupo(grupoId: string, scriptId: string) {
   const userId = await getCurrentUserId();
   if (!userId) throw new Error("No autenticado.");

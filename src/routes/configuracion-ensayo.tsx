@@ -27,7 +27,12 @@ import {
 import { listBrowserVoiceNames } from "@/lib/rehearsal-ai";
 import { VoiceSelect } from "@/components/VoiceSelect";
 import { TopBar } from "@/components/TopBar";
-import { addCharacterToScript, getPerfilUsuario, updatePerfilUsuario } from "@/lib/rehearsal-data";
+import {
+  addCharacterToScript,
+  deleteCharacterFromScript,
+  getPerfilUsuario,
+  updatePerfilUsuario,
+} from "@/lib/rehearsal-data";
 import { loadScriptSetupSafe, loadScriptsSafe, startLocalRehearsal } from "@/lib/rehearsal-runtime";
 import {
   assignParticipantToCharacter,
@@ -42,7 +47,11 @@ import {
   isLibretoEnGrupo,
   isMiembroDelGrupo,
 } from "@/lib/grupos-api";
-import { getLocalScriptSetup, updateLocalCharacter } from "@/lib/local-library";
+import {
+  characterIdsWithLinesInScript,
+  getLocalScriptSetup,
+  updateLocalCharacter,
+} from "@/lib/local-library";
 import { voiceDisplayName } from "@/lib/azure-voices";
 import { idsDeHablantes } from "@/lib/script-line-speakers";
 import {
@@ -490,6 +499,31 @@ function ConfigEnsayo() {
     onError: (error) =>
       toast.error(error instanceof Error ? error.message : "No se pudo agregar el personaje"),
   });
+
+  const deleteCharacter = useMutation({
+    mutationFn: (input: { characterId: string; name: string }) =>
+      deleteCharacterFromScript(selectedScriptId, input.characterId),
+    onSuccess: (_removed, input) => {
+      queryClient.invalidateQueries({ queryKey: ["script-setup-v2"] });
+      queryClient.invalidateQueries({ queryKey: ["script-details"] });
+      queryClient.invalidateQueries({ queryKey: ["scripts"] });
+      setSelectedCharacterId((cur) => (cur === input.characterId ? null : cur));
+      setEditingCharacterId((cur) => (cur === input.characterId ? null : cur));
+      setSessionCast((current) => assignParticipantToCharacter(current, input.characterId, null));
+      toast.success(`${input.name} se eliminó del libreto.`);
+    },
+    onError: (error) =>
+      toast.error(error instanceof Error ? error.message : "No se pudo eliminar el personaje"),
+  });
+
+  // Recalcular tras mutaciones del elenco (la librería local ya está actualizada).
+  const characterIdsWithLines = useMemo(() => {
+    void setup?.characters;
+    return selectedScriptId && canAddCharacter
+      ? characterIdsWithLinesInScript(selectedScriptId)
+      : new Set<string>();
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- setup.characters dispara el recálculo tras add/delete
+  }, [selectedScriptId, canAddCharacter, setup?.characters]);
 
   const startRehearsal = useMutation({
     mutationFn: async () => {
@@ -1205,6 +1239,24 @@ function ConfigEnsayo() {
                           >
                             Editar
                           </DropdownMenuItem>
+                          {canAddCharacter && !characterIdsWithLines.has(character.id) ? (
+                            <DropdownMenuItem
+                              className="text-destructive focus:text-destructive"
+                              disabled={deleteCharacter.isPending}
+                              onClick={() => {
+                                const ok = window.confirm(
+                                  `¿Eliminar a ${character.name} del libreto? No tiene líneas.`,
+                                );
+                                if (!ok) return;
+                                deleteCharacter.mutate({
+                                  characterId: character.id,
+                                  name: character.name,
+                                });
+                              }}
+                            >
+                              Eliminar personaje
+                            </DropdownMenuItem>
+                          ) : null}
                         </DropdownMenuContent>
                       </DropdownMenu>
                     </div>

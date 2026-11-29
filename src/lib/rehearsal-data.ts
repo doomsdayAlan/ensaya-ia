@@ -14,6 +14,7 @@ import {
   getLocalScriptSetup,
   listLocalScripts,
   patchLocalScript,
+  removeLocalCharacter,
   removeLocalScript,
   rewriteLocalScriptDialogue,
   saveImportedLocalScript,
@@ -761,6 +762,24 @@ export async function addCharacterToScript(scriptId: string, name: string) {
   const user = await getCurrentUser();
   if (!user) throw new Error("Inicia sesión para agregar personajes.");
   return addLocalCharacter(scriptId, user.id, name);
+}
+
+export async function deleteCharacterFromScript(scriptId: string, characterId: string) {
+  const user = await getCurrentUser();
+  if (!user) throw new Error("Inicia sesión para eliminar personajes.");
+  const removed = removeLocalCharacter(scriptId, user.id, characterId);
+  const { liberarPersonajeEnGrupos } = await import("@/lib/grupos-api");
+  liberarPersonajeEnGrupos(characterId);
+  const { clearActiveRehearsal, loadActiveRehearsal } = await import("@/lib/rehearsal-runtime");
+  const active = loadActiveRehearsal();
+  if (
+    active?.scriptId === scriptId &&
+    (active.selectedCharacterId === characterId ||
+      active.sessionCast?.some((member) => member.characterId === characterId))
+  ) {
+    clearActiveRehearsal();
+  }
+  return removed;
 }
 
 export async function applyPrivacyToMyScripts(privacy: string) {

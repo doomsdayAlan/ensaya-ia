@@ -12,7 +12,11 @@ import {
   splitNamedCue,
 } from "@/lib/script-text";
 import { consolidateScriptLines } from "@/lib/consolidate-script-lines";
-import { dividirRotuloCompartido, nombreDeHablantes } from "@/lib/script-line-speakers";
+import {
+  dividirRotuloCompartido,
+  idsDeHablantes,
+  nombreDeHablantes,
+} from "@/lib/script-line-speakers";
 import { DEMO_SCRIPT_ID, getDemoScriptSetup } from "@/lib/demo-script";
 import { readJson, writeJson } from "@/lib/browser";
 import { LEGACY_STORAGE } from "@/lib/legacy-migration";
@@ -637,6 +641,45 @@ export function addLocalCharacter(
   setup.characters = [...setup.characters, character];
   owned.updated_at = now;
   setup.script = owned;
+  writeLibrary(library);
+  return character;
+}
+
+/** Ids de personajes que aparecen en alguna línea del libreto completo (todas las escenas). */
+export function characterIdsWithLinesInScript(scriptId: string): Set<string> {
+  const library = readLibrary();
+  const setup = library.setups[scriptId];
+  const ids = new Set<string>();
+  if (!setup?.lines?.length) return ids;
+  for (const line of setup.lines) {
+    for (const id of idsDeHablantes(line)) {
+      if (id) ids.add(id);
+    }
+  }
+  return ids;
+}
+
+export function removeLocalCharacter(scriptId: string, userId: string, characterId: string) {
+  if (scriptId === DEMO_SCRIPT_ID) {
+    throw new Error("No puedes eliminar personajes del libreto de ejemplo.");
+  }
+  const library = readLibrary();
+  const owned = library.scripts.find((item) => item.id === scriptId && item.user_id === userId);
+  const setup = library.setups[scriptId];
+  if (!owned || !setup?.script) {
+    throw new Error("Solo puedes eliminar personajes de un libreto tuyo en este dispositivo.");
+  }
+  const character = setup.characters.find((item) => item.id === characterId);
+  if (!character) throw new Error("No se encontro el personaje.");
+  const hasLines = setup.lines.some((line) => idsDeHablantes(line).includes(characterId));
+  if (hasLines) {
+    throw new Error(`${character.name} tiene líneas en el libreto; no se puede eliminar.`);
+  }
+  const now = new Date().toISOString();
+  owned.updated_at = now;
+  setup.script = owned;
+  setup.characters = setup.characters.filter((item) => item.id !== characterId);
+  library.scripts = library.scripts.map((item) => (item.id === scriptId ? owned : item));
   writeLibrary(library);
   return character;
 }
