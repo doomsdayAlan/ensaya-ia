@@ -680,7 +680,6 @@ function Ensayo() {
         analysisWaitTimedOut = waitResult === "timeout";
       }
 
-      const skipped = skippedRef.current;
       const repeated = repeatedRef.current;
       if (reason === "manual" && !isLecturaMode) {
         const acceptedIds = new Set(
@@ -694,6 +693,11 @@ function Ensayo() {
           recordLineNote(line, { skipped: true, score: 0, unreached: true });
         }
       }
+      // Incluye omitidas explícitas y no alcanzadas al finalizar (no solo skippedRef).
+      const skipped = Math.max(
+        skippedRef.current,
+        lineNotesRef.current.filter((note) => note.skipped || note.unreached).length,
+      );
       const completedLines = Math.min(lines.length, activeLineIndex + (reason === "done" ? 1 : 0));
       const userLinesCompleted = scoresRef.current.length;
       const isLectura = mode === "lectura";
@@ -1141,13 +1145,14 @@ function Ensayo() {
           rubricVersion: null,
           interpretationMode: "rubrica",
         };
-        if (memorizationV2.status === "sin_transcripcion") {
+        // Sin habla (u omisión / sin STT): no usar respaldo local 0%/35% como si fuera evaluación.
+        if (memorizationV2.status === "sin_transcripcion" || !hasSpokenNote) {
           metricsV2 = {
             ...metricsV2,
             clarity: {
               value: null,
               status: "sin_evaluar",
-              motivo: memorizationV2.motivo ?? "sin transcripción",
+              motivo: memorizationV2.motivo ?? "sin evidencia de voz",
               evaluated: 0,
               attempted: plannedUserLines,
               source: "local",
@@ -1155,7 +1160,7 @@ function Ensayo() {
             expression: {
               value: null,
               status: "sin_evaluar",
-              motivo: memorizationV2.motivo ?? "sin transcripción",
+              motivo: memorizationV2.motivo ?? "sin evidencia de voz",
               evaluated: 0,
               attempted: plannedUserLines,
               source: "local",

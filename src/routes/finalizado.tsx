@@ -143,7 +143,6 @@ function Finalizado() {
     localReport?.feedback ??
     report?.feedback_summary ??
     "Completa un ensayo para generar retroalimentacion.";
-  const skipped = localReport?.skippedLines ?? report?.skipped_lines ?? 0;
   const repeated = localReport?.repeatedLines ?? report?.repeated_lines ?? 0;
   const highlights =
     report &&
@@ -154,6 +153,11 @@ function Finalizado() {
   const allLineNotes = localReport?.lineNotes ?? [];
   // Solo líneas humanas (participantName); voz IA fuera. Lectura: escena completa.
   const lineNotes = notesForScoredReport(allLineNotes, modeEarly);
+  const skippedFromNotes = lineNotes.filter((note) => note.skipped || note.unreached).length;
+  const skipped = Math.max(
+    localReport?.skippedLines ?? report?.skipped_lines ?? 0,
+    skippedFromNotes,
+  );
   const rhythmDetailByLine = new Map<string, Record<string, unknown>>();
   for (const row of localReport?.metricsV2?.rhythm?.details ?? []) {
     const lineId = typeof row.lineId === "string" ? row.lineId : "";
@@ -204,6 +208,11 @@ function Finalizado() {
   }
 
   function buildExportContext(report: LocalRehearsalReport): ExportReportContext {
+    const exportNotes = notesForScoredReport(report.lineNotes ?? [], report.mode || mode);
+    const exportSkipped = Math.max(
+      report.skippedLines,
+      exportNotes.filter((note) => note.skipped || note.unreached).length,
+    );
     return {
       report,
       metricBars: buildMetricBars({
@@ -218,7 +227,7 @@ function Finalizado() {
       completed: report.completedLines,
       total: report.totalLines || report.completedLines || 1,
       repeated: report.repeatedLines,
-      skipped: report.skippedLines,
+      skipped: exportSkipped,
       characterName: characterName ?? report.characterName,
       modeLabel: modeLabel(report.mode || mode),
       difficultyLabel: difficultyLabel(report.aiDifficulty ?? difficulty),
