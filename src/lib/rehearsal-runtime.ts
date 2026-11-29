@@ -45,6 +45,11 @@ export type ActiveRehearsal = {
   source: "supabase" | "demo";
   /** Presente en modo grupo: id del grupo local asociado al libreto. */
   grupoId?: string | null;
+  /**
+   * Grupo a distancia explícito (entrada desde Grupos con remoto=1).
+   * Activa tomas del grupo, indicador y «Reproducir última toma».
+   */
+  remoto?: boolean;
   /** Si true, todas las lineas TTS usan preferred_voice del perfil. */
   useProfileVoiceForAll?: boolean;
   /** Reparto humano de esta sesión. No se lee del libreto. */
@@ -460,6 +465,7 @@ export async function startLocalRehearsal(draft: {
   totalLines: number;
   source: "supabase" | "demo";
   grupoId?: string | null;
+  remoto?: boolean;
   useProfileVoiceForAll?: boolean;
   sessionCast?: SessionCastMember[] | null;
 }) {
@@ -476,6 +482,7 @@ export async function startLocalRehearsal(draft: {
     startedAt: new Date().toISOString(),
     source: draft.source,
     grupoId: draft.grupoId ?? null,
+    remoto: draft.remoto === true,
     useProfileVoiceForAll: draft.useProfileVoiceForAll ?? false,
     sessionCast: draft.sessionCast ?? null,
   };

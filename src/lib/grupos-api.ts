@@ -512,6 +512,23 @@ export async function getGrabacionesGrupo(
   }
 }
 
+/** Conteos de tomas para el indicador de grupo a distancia. */
+export async function getRemotoTomaStats(
+  scriptId: string,
+  grupoId: string,
+  characterId: string | null,
+): Promise<{ utiles: number; propias: number }> {
+  const rows = await listGrabacionesByGrupo(grupoId);
+  let utiles = 0;
+  let propias = 0;
+  for (const row of rows) {
+    if (row.scriptId !== scriptId || !row.lineId) continue;
+    if (characterId && row.characterId === characterId) propias += 1;
+    else utiles += 1;
+  }
+  return { utiles, propias };
+}
+
 export async function listGrabacionesGrupo(grupoId: string): Promise<GrupoGrabacionMeta[]> {
   const rows = await listGrabacionesByGrupo(grupoId);
   return rows.map((row) => toGrabacionMeta(row));

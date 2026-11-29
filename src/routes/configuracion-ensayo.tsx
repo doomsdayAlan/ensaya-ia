@@ -36,7 +36,12 @@ import {
   rolesForSession,
   type SessionCastMember,
 } from "@/lib/session-cast";
-import { getGrupoParaScript, isLibretoEnGrupo, isMiembroDelGrupo } from "@/lib/grupos-api";
+import {
+  getGrupoParaScript,
+  getRemotoTomaStats,
+  isLibretoEnGrupo,
+  isMiembroDelGrupo,
+} from "@/lib/grupos-api";
 import { getLocalScriptSetup, updateLocalCharacter } from "@/lib/local-library";
 import { voiceDisplayName } from "@/lib/azure-voices";
 import { idsDeHablantes } from "@/lib/script-line-speakers";
@@ -177,6 +182,7 @@ function readSearchParam(
   if (search && typeof search === "object" && key in search) {
     const value = (search as Record<string, unknown>)[key];
     if (typeof value === "string" && value.length > 0) return value;
+    if (typeof value === "number" || typeof value === "boolean") return String(value);
   }
   if (typeof searchStr === "string") {
     return new URLSearchParams(searchStr).get(key) ?? undefined;
@@ -191,11 +197,19 @@ function ConfigEnsayo() {
       scriptId: readSearchParam(state.location.search, state.location.searchStr, "scriptId"),
       grupoId: readSearchParam(state.location.search, state.location.searchStr, "grupoId"),
       mode: readSearchParam(state.location.search, state.location.searchStr, "mode"),
+      remoto: readSearchParam(state.location.search, state.location.searchStr, "remoto"),
     }),
   });
   const scriptIdFromSearch = searchParams.scriptId;
   const grupoIdFromSearch = searchParams.grupoId;
   const modeFromSearch = searchParams.mode;
+  // TanStack puede serializar "1" como %221%22; aceptamos 1 / "1" / true.
+  const remotoFromSearch = (() => {
+    const raw = searchParams.remoto?.trim();
+    if (!raw) return false;
+    const unquoted = raw.replace(/^"+|"+$/g, "");
+    return unquoted === "1" || unquoted === "true";
+  })();
   const queryClient = useQueryClient();
   const [selectedScriptId, setSelectedScriptId] = useState(() => {
     if (!scriptIdFromSearch) return "";
@@ -263,6 +277,9 @@ function ConfigEnsayo() {
     enabled: selectedScriptId !== "",
   });
 
+  /** Entrada «grupo a distancia» desde Grupos (remoto=1 + grupo válido). */
+  const isRemotoEntrada = remotoFromSearch && Boolean(lockedGrupoId);
+
   function handleCalculateCast(actorsCount: number) {
     if (!setup?.scenes?.length || !setup?.lines?.length) {
       toast.error("No hay escenas ni líneas cargadas para calcular el reparto.");
@@ -318,9 +335,14 @@ function ConfigEnsayo() {
   }, [profileData, modeFromSearch, grupoIdFromSearch]);
 
   useEffect(() => {
-    if (modeFromSearch === "grupo") setMode("grupo");
+    if (modeFromSearch === "grupo" || remotoFromSearch) setMode("grupo");
     if (grupoIdFromSearch) setLockedGrupoId(grupoIdFromSearch);
-  }, [modeFromSearch, grupoIdFromSearch]);
+  }, [modeFromSearch, grupoIdFromSearch, remotoFromSearch]);
+
+  useEffect(() => {
+    if (!isRemotoEntrada) return;
+    setMode("grupo");
+  }, [isRemotoEntrada]);
 
   useEffect(() => {
     if (scriptIdFromSearch) {
@@ -477,22 +499,32 @@ function ConfigEnsayo() {
       if (!setup.lines?.length) {
         throw new Error("La escena seleccionada no tiene líneas para sincronizar.");
       }
-      // Solo en grupo se usa el reparto presencial; en individual/lectura se ignora (se conserva en UI).
-      const activeSessionCast = mode === "grupo" ? sessionCast : null;
-      const presencial = mode === "grupo" && isPresencialCast(sessionCast);
+      // Solo en grupo presencial se usa el reparto multi-persona; remoto = a lo sumo la persona local.
+      const remoto = isRemotoEntrada;
+      const presencial = !remoto && mode === "grupo" && isPresencialCast(sessionCast);
+      const activeSessionCast = remoto ? null : mode === "grupo" ? sessionCast : null;
       const firstCastId = activeSessionCast?.[0]?.characterId ?? null;
       let characterId = selectedCharacter?.id ?? firstCastId;
       if (!characterId) {
         throw new Error(
-          mode === "grupo"
-            ? "Asigna al menos un personaje a una persona presente."
-            : "Selecciona el personaje que interpretas.",
+          remoto || mode !== "grupo"
+            ? "Selecciona el personaje que interpretas."
+            : "Asigna al menos un personaje a una persona presente.",
         );
       }
 
       let grupoId: string | null = lockedGrupoId;
-      // Elenco presencial (2+ humanos en un dispositivo): no exige grupo ni pisa el personaje.
-      if (mode === "grupo" && !presencial) {
+      if (remoto) {
+        if (!lockedGrupoId) {
+          throw new Error("Grupo a distancia: falta el grupo.");
+        }
+        const member = await isMiembroDelGrupo(lockedGrupoId);
+        if (!member) {
+          throw new Error("No eres miembro de ese grupo.");
+        }
+        grupoId = lockedGrupoId;
+      } else if (mode === "grupo" && !presencial) {
+        // Elenco presencial (2+ humanos): no exige grupo. Remoto/grupo a distancia no entra aquí.
         if (lockedGrupoId) {
           const member = await isMiembroDelGrupo(lockedGrupoId);
           if (!member) {
@@ -513,28 +545,42 @@ function ConfigEnsayo() {
         if (grupoInfo?.personajeId) characterId = grupoInfo.personajeId;
       }
 
+      const remotoSessionCast: SessionCastMember[] | null = remoto
+        ? [
+            {
+              characterId,
+              participantName: "Tú",
+              actorType: "Tú",
+            },
+          ]
+        : activeSessionCast;
+
       return startLocalRehearsal({
         scriptId: setup.script.id,
         sceneId: setup.scene.id,
         selectedCharacterId: characterId,
-        mode,
+        mode: remoto ? "grupo" : mode,
         aiDifficulty: diff,
         suggestEmotions: emo,
         allowImprov: improv,
         feedbackEnabled: feedback,
         totalLines: setup.lines.length,
         source: setup.script.id.startsWith("00000000-0000-4000-8000") ? "demo" : "supabase",
-        grupoId: presencial ? null : grupoId,
+        // Remoto: grupoId NUNCA null. Presencial: no asociar grupo.
+        grupoId: remoto ? grupoId : presencial ? null : grupoId,
+        remoto,
         useProfileVoiceForAll,
-        sessionCast: activeSessionCast,
+        sessionCast: remotoSessionCast,
       });
     },
     onSuccess: (active) => {
       queryClient.invalidateQueries({ queryKey: ["recent-rehearsals"] });
       toast.success(
-        active.supabaseSessionId
-          ? "Ensayo listo. Los otros papeles se leerán con la voz del navegador."
-          : "Ensayo local listo (sin cuenta). Los otros papeles se leerán con la voz del navegador.",
+        active.remoto
+          ? "Ensayo a distancia listo. Si el grupo tiene tomas, sustituyen la voz sintética."
+          : active.supabaseSessionId
+            ? "Ensayo listo. Los otros papeles se leerán con la voz del navegador."
+            : "Ensayo local listo (sin cuenta). Los otros papeles se leerán con la voz del navegador.",
       );
       nav({ to: "/ensayo" });
     },
@@ -548,9 +594,17 @@ function ConfigEnsayo() {
   const sceneHasNoLines =
     !setupLoading && Boolean(setup?.script && setup?.scene) && (setup?.lines?.length ?? 0) === 0;
   const isGroupMode = mode === "grupo";
+  /** Grupo presencial en un dispositivo: participantes + reparto. Remoto no usa ese bloque. */
+  const isPresencialGroupUi = isGroupMode && !isRemotoEntrada;
   const namedParticipants = participants.map((name) => name.trim()).filter(Boolean);
-  // En individual/lectura no contar el reparto de grupo (se conserva en estado por si vuelven a Grupo).
-  const effectiveSessionCast = isGroupMode ? sessionCast : null;
+  // En individual/lectura/remoto no contar el reparto presencial multi-persona.
+  const effectiveSessionCast = isPresencialGroupUi ? sessionCast : null;
+
+  const { data: remotoTomaStats } = useQuery({
+    queryKey: ["remoto-toma-stats", lockedGrupoId, selectedScriptId, selectedCharacterId],
+    queryFn: () => getRemotoTomaStats(selectedScriptId, lockedGrupoId!, selectedCharacterId),
+    enabled: isRemotoEntrada && Boolean(lockedGrupoId && selectedScriptId),
+  });
   const sessionRoles = useMemo(
     () =>
       rolesForSession({
@@ -605,9 +659,20 @@ function ConfigEnsayo() {
         <div>
           <h1 className="font-display text-4xl">Configuración de ensayo</h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Elige libreto, personaje y arranca el ensayo. Los demás papeles se leen con la voz de tu
-            navegador.
+            {isRemotoEntrada
+              ? "Grupo a distancia: ensayas tu papel; si el grupo tiene tomas, esas grabaciones sustituyen la voz sintética de esos personajes."
+              : "Elige libreto, personaje y arranca el ensayo. Los demás papeles se leen con la voz de tu navegador."}
           </p>
+          {isRemotoEntrada && remotoTomaStats ? (
+            <p className="text-xs text-primary mt-2 inline-flex items-center gap-1.5">
+              <Info className="w-3.5 h-3.5 shrink-0" />
+              {remotoTomaStats.utiles > 0
+                ? `Usando ${remotoTomaStats.utiles} grabaciones del grupo`
+                : remotoTomaStats.propias > 0
+                  ? `Tienes ${remotoTomaStats.propias} tomas de tu personaje; se usarán cuando un compañero ensaye otro papel.`
+                  : "Aún no hay grabaciones del grupo para este libreto."}
+            </p>
+          ) : null}
         </div>
         <div className="flex items-center gap-3">
           <button
@@ -656,6 +721,7 @@ function ConfigEnsayo() {
                       ...(grupoIdFromSearch || lockedGrupoId
                         ? { grupoId: grupoIdFromSearch ?? lockedGrupoId }
                         : {}),
+                      ...(remotoFromSearch ? { remoto: "1" } : {}),
                       scriptId: value,
                     } as never,
                     replace: true,
@@ -698,7 +764,7 @@ function ConfigEnsayo() {
             subtitle="Selecciona quién interpretas y revisa las voces sintéticas."
             action={
               <div className="flex items-center gap-2">
-                {isGroupMode ? (
+                {isPresencialGroupUi ? (
                   <button
                     type="button"
                     onClick={() => {
@@ -743,7 +809,7 @@ function ConfigEnsayo() {
                 }}
               />
             </div>
-            {isGroupMode ? (
+            {isPresencialGroupUi ? (
               <div className="mb-4 rounded-xl border border-border/60 bg-surface/50 p-4">
                 <div className="flex items-start justify-between gap-3 mb-3">
                   <div>
@@ -1000,10 +1066,10 @@ function ConfigEnsayo() {
             <div className="space-y-3">
               {(setup?.characters || []).filter(Boolean).map((character) => {
                 const active = selectedCharacterId === character.id;
-                const castMember = isGroupMode
+                const castMember = isPresencialGroupUi
                   ? sessionCast?.find((member) => member.characterId === character.id)
                   : undefined;
-                const tag = isGroupMode
+                const tag = isPresencialGroupUi
                   ? castMember
                     ? castMember.participantName?.trim() || roleLabelFor(character.id, sessionRoles)
                     : active && !sessionCast?.length
@@ -1023,7 +1089,7 @@ function ConfigEnsayo() {
                   <div key={character.id} className="space-y-2">
                     <div
                       className={`w-full grid gap-2 sm:gap-3 items-start border rounded-lg p-3 text-left transition ${
-                        isGroupMode
+                        isPresencialGroupUi
                           ? "grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
                           : "grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,1fr)_auto]"
                       } ${
@@ -1061,7 +1127,7 @@ function ConfigEnsayo() {
                           </div>
                         </div>
                       </button>
-                      {isGroupMode ? (
+                      {isPresencialGroupUi ? (
                         <label className="block min-w-[120px]">
                           <span className="block text-[10px] leading-normal tracking-[0.15em] text-muted-foreground uppercase">
                             Interpreta
@@ -1181,21 +1247,32 @@ function ConfigEnsayo() {
           <div className="grid md:grid-cols-2 gap-5">
             <Section title="3. Dinamica del ensayo">
               <p className="text-xs text-muted-foreground mb-2">Modo de ensayo</p>
+              {isRemotoEntrada ? (
+                <p className="text-[11px] text-primary mb-2">
+                  Grupo a distancia: el modo queda en «En grupo» y no se puede cambiar.
+                </p>
+              ) : null}
               <div className="grid grid-cols-3 gap-2 mb-5">
                 {MODES.map((item) => {
                   const Icon = item.icon;
                   const active = mode === item.value;
+                  const locked = isRemotoEntrada && item.value !== "grupo";
                   return (
                     <button
                       key={item.value}
+                      type="button"
+                      disabled={locked}
                       onClick={() => {
+                        if (isRemotoEntrada) return;
                         setMode(item.value);
                         if (item.value !== "grupo") setCastModalOpen(false);
                       }}
                       className={`p-3 rounded-lg border text-left transition ${
                         active
                           ? "border-primary bg-primary/10 text-primary"
-                          : "border-border bg-surface hover:border-primary/30"
+                          : locked
+                            ? "border-border/40 bg-surface/40 text-muted-foreground opacity-50 cursor-not-allowed"
+                            : "border-border bg-surface hover:border-primary/30"
                       }`}
                     >
                       <Icon className="w-4 h-4 mb-1.5" />

@@ -6,6 +6,7 @@ import {
   Square,
   Crown,
   Drama,
+  Info,
   Mic,
   MicOff,
   Volume2,
@@ -300,6 +301,21 @@ function Ensayo() {
   const completed = Math.min(total, Math.max(activeLineIndex, scoresRef.current.length));
   const progress = Math.min(100, Math.round((completed / total) * 100));
   const isPresencial = isPresencialCast(activeConfig?.sessionCast);
+  /** Grupo a distancia: flag explícito, o respaldo de ensayos ya empezados sin él. */
+  const isRemoto =
+    activeConfig?.remoto === true || (isGrupoMode && Boolean(grupoId) && !isPresencial);
+  const remotoTomaStats = useMemo(() => {
+    if (!isRemoto) return null;
+    let utiles = 0;
+    let propias = 0;
+    for (const line of lines) {
+      if (!groupAudioUrls[line.id]) continue;
+      if (line.character_id && line.character_id === selectedCharacterId) propias += 1;
+      else utiles += 1;
+    }
+    return { utiles, propias };
+  }, [isRemoto, lines, groupAudioUrls, selectedCharacterId]);
+  const groupAudioUrlCount = Object.keys(groupAudioUrls).length;
   const participantNames = useMemo(
     () => participantNamesInCast(activeConfig?.sessionCast),
     [activeConfig?.sessionCast],
@@ -466,13 +482,14 @@ function Ensayo() {
 
   useEffect(() => {
     const sid = activeConfig?.scriptId ?? latest?.script_id;
-    // Ensayo presencial: no reproducir tomas viejas del grupo.
+    // Presencial: no cargar tomas del grupo. Remoto: scriptId+grupoId real.
+    // Individual/Lectura: tomas propias (INDIVIDUAL_TAKE_GROUP) solo para listar, no auto-play.
     if (!sid || isPresencial) {
       setGroupAudioUrls({});
       return;
     }
-    const takeGroupId = isGrupoMode ? grupoId : INDIVIDUAL_TAKE_GROUP;
-    if (isGrupoMode && !takeGroupId) {
+    const takeGroupId = isRemoto ? grupoId : INDIVIDUAL_TAKE_GROUP;
+    if (isRemoto && !takeGroupId) {
       setGroupAudioUrls({});
       return;
     }
@@ -494,7 +511,7 @@ function Ensayo() {
       cancelled = true;
       created.forEach((url) => URL.revokeObjectURL(url));
     };
-  }, [isGrupoMode, isPresencial, activeConfig?.scriptId, latest?.script_id, grupoId]);
+  }, [isRemoto, isPresencial, activeConfig?.scriptId, latest?.script_id, grupoId]);
 
   const scheduleTakeAnalysis = (input: {
     lineId: string;
@@ -564,8 +581,8 @@ function Ensayo() {
     const participantName = roleLabelFor(line.character_id, sessionRoles);
     const resolvedParticipant =
       participantName !== "voz" ? participantName : (humanTurnLabel ?? null);
-    let resolvedGrupoId = isGrupoMode && !isPresencial ? grupoId : INDIVIDUAL_TAKE_GROUP;
-    if (isGrupoMode && !isPresencial && !resolvedGrupoId) {
+    let resolvedGrupoId = isRemoto ? grupoId : INDIVIDUAL_TAKE_GROUP;
+    if (isRemoto && !resolvedGrupoId) {
       try {
         resolvedGrupoId = (await getGrupoParaScript(sid))?.grupoId ?? null;
       } catch {
@@ -593,7 +610,7 @@ function Ensayo() {
         takeId,
         sessionId,
       });
-      // Presencial: no acumular tomas viejas para reproducir en voz.
+      // Remoto/individual: acumular URL para listado (auto-play solo usa isRemoto).
       if (!isPresencial) {
         setGroupAudioUrls((prev) => {
           const next = { ...prev };
@@ -758,7 +775,7 @@ function Ensayo() {
       const profile = profileData?.profile;
       const takeScriptId = activeConfig?.scriptId ?? setup?.script?.id ?? latest?.script_id ?? null;
       const takeSceneId = activeConfig?.sceneId ?? setup?.scene?.id ?? latest?.scene_id ?? null;
-      const takeGroupId = isGrupoMode && !isPresencial ? grupoId : INDIVIDUAL_TAKE_GROUP;
+      const takeGroupId = isRemoto ? grupoId : INDIVIDUAL_TAKE_GROUP;
       const spokenByLine = new Map(
         lineNotesRef.current.map((note) => [note.lineId, note.spoken ?? ""]),
       );
@@ -1798,9 +1815,8 @@ function Ensayo() {
 
     setMicArmed(false);
     const character = currentLine.character;
-    // Solo en grupo remoto: reproducir la toma del compañero. En Individual / Lectura /
-    // presencial siempre speakLine con la voz elegida (Azure o navegador).
-    const savedUrl = isGrupoMode && !isPresencial ? groupAudioUrls[currentLine.id] : undefined;
+    // Solo remoto: toma del compañero. Individual / Lectura / presencial → siempre TTS (5a6cd47).
+    const savedUrl = isRemoto ? groupAudioUrls[currentLine.id] : undefined;
     const emotionHint =
       suggestEmotions && character?.base_emotion ? ` · emocion: ${character.base_emotion}` : "";
     setConnectionStatus(
@@ -1858,11 +1874,14 @@ function Ensayo() {
     multiHuman,
     micArmed,
     isPresencial,
+    isRemoto,
     isGrupoMode,
     isLecturaMode,
     preferredVoice,
     suggestEmotions,
     useProfileVoiceForAll,
+    // Recuento derivado: si las URLs del grupo llegan tarde, re-dispara la línea actual.
+    groupAudioUrlCount,
   ]);
 
   useEffect(() => {
@@ -2096,6 +2115,16 @@ function Ensayo() {
           <div className="text-xs text-muted-foreground mt-0.5">
             {setup?.scene?.location ?? setup?.scene?.description ?? "Escena lista para ensayar"}
           </div>
+          {isRemoto && remotoTomaStats ? (
+            <p className="text-xs text-primary mt-1.5 inline-flex items-center gap-1.5">
+              <Info className="w-3.5 h-3.5 shrink-0" />
+              {remotoTomaStats.utiles > 0
+                ? `Usando ${remotoTomaStats.utiles} grabaciones del grupo`
+                : remotoTomaStats.propias > 0
+                  ? `Tienes ${remotoTomaStats.propias} tomas de tu personaje; se usarán cuando un compañero ensaye otro papel.`
+                  : "Aún no hay grabaciones del grupo para este libreto."}
+            </p>
+          ) : null}
         </div>
         <div className="flex items-start gap-2 ml-auto sm:ml-0">
           <Crown className="w-5 h-5 text-primary mt-0.5" />
@@ -2300,7 +2329,7 @@ function Ensayo() {
                 </div>
               )}
               {(isRehearsing && !isPaused && isHumanTurn && multiHuman && !micArmed) ||
-              (lastTakeUrl && isGrupoMode && !isPresencial) ? (
+              (lastTakeUrl && isRemoto) ? (
                 <div className="mt-2 flex flex-col items-center gap-3">
                   {isRehearsing && !isPaused && isHumanTurn && multiHuman && !micArmed ? (
                     <button
@@ -2311,7 +2340,7 @@ function Ensayo() {
                       <Mic className="w-3.5 h-3.5" /> Listo
                     </button>
                   ) : null}
-                  {lastTakeUrl && isGrupoMode && !isPresencial ? (
+                  {lastTakeUrl && isRemoto ? (
                     <button
                       type="button"
                       onClick={() => {
