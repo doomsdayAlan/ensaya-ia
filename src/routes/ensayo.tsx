@@ -90,8 +90,10 @@ import {
   averageParticipantScores,
   charactersForParticipant,
   groupProjectionMetric,
+  notesForParticipant,
   recomputeScoreWithoutProjection,
   scoreParticipantLocal,
+  spokenTranscriptCountFromNotes,
   type ParticipantReport,
 } from "@/lib/participant-metrics";
 import { loadProjectionReference, saveProjectionReference } from "@/lib/audio/voice-reference";
@@ -754,6 +756,8 @@ function Ensayo() {
           personSpoken[lineId] = spokenByLineId[lineId];
         }
         const personTakes = listSessionTakeAnalysesForParticipant(person, sessionKey);
+        const personNotes = notesForParticipant(lineNotesRef.current, person);
+        const personTranscriptCount = spokenTranscriptCountFromNotes(personNotes);
         let bundle = scoreParticipantLocal({
           participantName: person,
           characterIds,
@@ -766,8 +770,9 @@ function Ensayo() {
           cueByLineId: personCues,
           isLectura: false,
           analysisWaitTimedOut,
-          finalTranscriptCount: finalTranscriptCountRef.current,
-          sttError: sttErrorRef.current,
+          // STT solo de esta persona (notas con spoken); no heredar el de la sesión.
+          finalTranscriptCount: personTranscriptCount,
+          sttError: null,
           finishReason: reason,
         });
 
@@ -956,15 +961,42 @@ function Ensayo() {
       score = averages.score;
       const first = participantsReports[0];
       reportCharacterName = first?.characterNames[0] ?? first?.participantName ?? "Actor";
+      // Métricas de sesión = promedios; no copiar Claridad/Expresión/Ritmo del primero.
       metricsV2 = {
-        ...(first?.metricsV2 ?? metricsV2),
-        projection: { ...groupProjectionMetric(), planned: userLinesTotal || 1 },
         memorization: {
           value: memorization,
           status: "ok",
           motivo: "promedio de participantes",
         },
+        clarity: {
+          value: clarity,
+          status: "ok",
+          motivo: "promedio de participantes",
+          evaluated: participantsReports.length,
+          attempted: participantsReports.length,
+          planned: participantsReports.length,
+          source: "promedio_elenco",
+        },
+        expression: {
+          value: expression,
+          status: "ok",
+          motivo: "promedio de participantes",
+          evaluated: participantsReports.length,
+          attempted: participantsReports.length,
+          planned: participantsReports.length,
+          source: "promedio_elenco",
+        },
+        rhythm: {
+          value: rhythm,
+          status: "ok",
+          motivo: "promedio de participantes",
+          details: [],
+          planned: userLinesTotal || 1,
+        },
+        projection: { ...groupProjectionMetric(), planned: userLinesTotal || 1 },
         coveragePartial: participantsReports.some((p) => Boolean(p.metricsV2.coveragePartial)),
+        rubricVersion: null,
+        interpretationMode: "rubrica",
       };
       feedback =
         participantsReports.map((p) => `${p.participantName}: ${p.feedback ?? ""}`).join("\n\n") ||

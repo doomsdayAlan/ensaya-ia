@@ -100,6 +100,8 @@ function Finalizado() {
     projection: localReport?.projection ?? report?.projection_score ?? 0,
     metricsV2: localReport?.metricsV2 ?? null,
   });
+  const participantBlocks = localReport?.participants?.length ? localReport.participants : null;
+  const isGroupReport = Boolean(participantBlocks && participantBlocks.length >= 2);
   const measuredScores = metricBars.filter(
     (item) => typeof item.value === "number" && item.value > 0,
   );
@@ -117,7 +119,10 @@ function Finalizado() {
     fallbackOverall,
     localReport?.metricsV2?.coveragePartial,
   );
-  const overall = overallInfo.score ?? 0;
+  // En grupo el promedio ya está en report.score (sin proyección); no recalcular con barras mixtas.
+  const overall = isGroupReport
+    ? (localReport?.score ?? report?.score ?? overallInfo.score ?? 0)
+    : (overallInfo.score ?? 0);
   const r = 56;
   const c = 2 * Math.PI * r;
   const offset = c - (overall / 100) * c;
@@ -129,8 +134,6 @@ function Finalizado() {
   const sceneLocation =
     localReport?.sceneLocation ?? report?.scene?.location ?? report?.scene?.description ?? "";
   const characterName = localReport?.characterName ?? report?.selectedCharacter?.name;
-  const participantBlocks = localReport?.participants?.length ? localReport.participants : null;
-  const isGroupReport = Boolean(participantBlocks && participantBlocks.length >= 2);
   const mode = modeEarly;
   const difficulty = localReport?.aiDifficulty ?? report?.ai_difficulty ?? 50;
   const startedAt = localReport?.startedAt ?? report?.started_at;

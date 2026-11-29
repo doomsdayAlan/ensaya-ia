@@ -71,6 +71,11 @@ export function skippedCountFromNotes(notes: RehearsalLineNote[]) {
   return notes.filter((note) => note.skipped || note.unreached).length;
 }
 
+/** Finales STT atribuibles a un participante (notas con texto dicho). */
+export function spokenTranscriptCountFromNotes(notes: RehearsalLineNote[]) {
+  return notes.filter((note) => Boolean(note.spoken?.trim())).length;
+}
+
 /** Proyección fija para ensayo presencial en grupo (no se llama a scoreProjectionLocal). */
 export function groupProjectionMetric(): MetricsV2["projection"] {
   return {
