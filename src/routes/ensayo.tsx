@@ -315,7 +315,6 @@ function Ensayo() {
     }
     return { utiles, propias };
   }, [isRemoto, lines, groupAudioUrls, selectedCharacterId]);
-  const groupAudioUrlCount = Object.keys(groupAudioUrls).length;
   const participantNames = useMemo(
     () => participantNamesInCast(activeConfig?.sessionCast),
     [activeConfig?.sessionCast],
@@ -325,6 +324,9 @@ function Ensayo() {
   const turnLabel = roleLabelFor(currentLine?.character_id, sessionRoles);
   const humanTurnLabel = turnLabel === "voz" ? null : turnLabel;
   const isHumanTurn = Boolean(humanTurnLabel);
+  /** Solo la toma de la línea actual en remoto (no humano): evita redisparar al cargar otras URLs. */
+  const currentRemoteTakeUrl =
+    isRemoto && currentLine && !isHumanTurn ? (groupAudioUrls[currentLine.id] ?? "") : "";
   const currentCharacterName = currentLine?.character?.name?.toUpperCase() ?? "PERSONAJE";
   const speechOk = canUseSpeechRecognition() && canUseSpeechSynthesis();
   const nextAfterCurrent = useMemo(() => {
@@ -1816,7 +1818,7 @@ function Ensayo() {
     setMicArmed(false);
     const character = currentLine.character;
     // Solo remoto: toma del compañero. Individual / Lectura / presencial → siempre TTS (5a6cd47).
-    const savedUrl = isRemoto ? groupAudioUrls[currentLine.id] : undefined;
+    const savedUrl = currentRemoteTakeUrl || undefined;
     const emotionHint =
       suggestEmotions && character?.base_emotion ? ` · emocion: ${character.base_emotion}` : "";
     setConnectionStatus(
@@ -1880,8 +1882,8 @@ function Ensayo() {
     preferredVoice,
     suggestEmotions,
     useProfileVoiceForAll,
-    // Recuento derivado: si las URLs del grupo llegan tarde, re-dispara la línea actual.
-    groupAudioUrlCount,
+    // Solo la URL de ESTA línea en remoto: si llega tarde, cancela TTS y reproduce la toma.
+    currentRemoteTakeUrl,
   ]);
 
   useEffect(() => {
