@@ -16,6 +16,7 @@ function unir(piezas) {
   return piezas
     .join(" ")
     .replace(/\s+/gu, " ")
+    .replace(/([.…!?])\s+\.(?=\s|$)/gu, "$1")
     .replace(/\s+([,.:;!?…)\]])/gu, "$1")
     .replace(/([¿¡(«])\s+/gu, "$1")
     .trim();

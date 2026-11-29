@@ -67,11 +67,8 @@ import {
 } from "@/lib/rehearsal-data";
 import { consolidateScriptLines } from "@/lib/consolidate-script-lines";
 import { dialogueFromSetup } from "@/lib/local-library";
-import {
-  bloquesDesdeTexto,
-  buildScriptSetupFromImportador,
-  type TextoBloque,
-} from "@/lib/script-import/proyectar";
+import { bloquesDesdeTexto, separarObras, type TextoBloque } from "@/lib/script-import/bloques";
+import { buildScriptSetupFromImportador } from "@/lib/script-import/proyectar";
 
 const IMPORT_TIMEOUT_MS = 8000;
 
@@ -85,9 +82,10 @@ function formatDialogueFromSetup(setup: ScriptSetup): string {
   const blocks: string[] = [];
   for (const scene of setup.scenes) {
     blocks.push(scene.title);
+    if (scene.location) blocks.push("Lugar: " + scene.location);
     const lines = byScene.get(scene.id) ?? [];
     for (const line of lines) {
-      if (line.cue) blocks.push(`(${line.cue})`);
+      if (line.cue) blocks.push("", `(${line.cue})`);
       const name = line.character?.name?.trim();
       blocks.push(name ? `${name}: ${line.text}` : line.text);
     }
@@ -156,6 +154,10 @@ function Libretos() {
   const [pipelineBusy, setPipelineBusy] = useState(false);
   const [reviewOpen, setReviewOpen] = useState(false);
   const [reviewResult, setReviewResult] = useState<PipelineResult | null>(null);
+  const [obrasPorElegir, setObrasPorElegir] = useState<{
+    draft: ScriptImportDraft;
+    obras: ReturnType<typeof separarObras>;
+  } | null>(null);
   const [reviewNames, setReviewNames] = useState<string[]>([]);
   const [reviewDialogue, setReviewDialogue] = useState("");
   const [reviewTitle, setReviewTitle] = useState("");
@@ -389,6 +391,13 @@ function Libretos() {
 
     try {
       const textoBloques = blocks?.length ? blocks : bloquesDesdeTexto(draft.rawText);
+      const obras = separarObras(textoBloques);
+      if (obras.length) {
+        setObrasPorElegir({ draft, obras });
+        setPipelineBusy(false);
+        setPipelineProgress(null);
+        return;
+      }
       let setup = buildScriptSetupFromImportador(draft, currentUserId, textoBloques);
       let source: PipelineResult["stats"]["source"] = "spatial_heuristic";
 
@@ -447,11 +456,6 @@ function Libretos() {
       .replace(/\.[^.]+$/, "")
       .replace(/[-_]+/g, " ")
       .trim();
-    const blocks = contents.blocks.map((texto, index) => ({
-      id: `b${index + 1}`,
-      texto,
-    }));
-
     await runImportPipeline(
       {
         title: title || "Libreto importado",
@@ -459,7 +463,7 @@ function Libretos() {
         genre: "Importado",
         description: `Importado desde ${file.name}`,
       },
-      blocks,
+      contents.blocks,
     );
   }
 
@@ -677,6 +681,48 @@ function Libretos() {
         </div>
       ) : null}
 
+      <AlertDialog
+        open={obrasPorElegir !== null}
+        onOpenChange={(open) => {
+          if (!open) setObrasPorElegir(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Elige la obra del archivo</AlertDialogTitle>
+            <AlertDialogDescription>
+              El archivo contiene varias obras con repartos distintos.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <div className="grid gap-2">
+            {obrasPorElegir?.obras.map((obra) => (
+              <button
+                key={obra.bloques[0].id}
+                type="button"
+                className="rounded-lg border border-input p-3 text-left text-sm hover:bg-accent"
+                onClick={() => {
+                  const draft = obrasPorElegir.draft;
+                  setObrasPorElegir(null);
+                  void runImportPipeline(
+                    {
+                      ...draft,
+                      title: obra.titulo,
+                      rawText: obra.bloques.map((b) => b.texto).join("\n"),
+                    },
+                    obra.bloques,
+                  );
+                }}
+              >
+                {obra.titulo}
+              </button>
+            ))}
+          </div>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
       {reviewOpen && reviewResult ? (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4">
           <div className="w-full max-w-2xl max-h-[90vh] overflow-y-auto bg-surface border border-border/80 rounded-2xl shadow-2xl p-5 space-y-4">
@@ -688,6 +734,20 @@ function Libretos() {
                 {reviewResult.stats.usedTinyLLM ? " · TinyLLM" : ""}.
               </p>
             </div>
+            {Boolean(reviewResult.setup.fragmentosPorRevisar?.length) && (
+              <details className="rounded-lg border border-input p-3 text-sm">
+                <summary className="cursor-pointer">Fragmentos para revisar</summary>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  Para incluir una frase en el ensayo, agrégala al diálogo con el nombre de su
+                  personaje.
+                </p>
+                <ul className="mt-2 space-y-2 text-xs">
+                  {reviewResult.setup.fragmentosPorRevisar?.map((texto, index) => (
+                    <li key={index}>{texto}</li>
+                  ))}
+                </ul>
+              </details>
+            )}
             <input
               value={reviewTitle}
               onChange={(event) => setReviewTitle(event.target.value)}

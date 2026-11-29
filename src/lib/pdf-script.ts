@@ -7,11 +7,12 @@
  */
 
 import { extractGeometricLines } from "@/lib/ai/script-parser";
+import { bloquesDesdePdf, bloquesDesdeTexto, type TextoBloque } from "@/lib/script-import/bloques";
 
 export type ScriptFileContents = {
   rawText: string;
-  /** Renglones ya ordenados (PDF geométrico o líneas de texto). Sin sanitizeRawText. */
-  blocks: string[];
+  /** Renglones en orden de lectura, con los límites de párrafo de la fuente. */
+  blocks: TextoBloque[];
 };
 
 export async function extractPdfText(file: File): Promise<string> {
@@ -29,8 +30,8 @@ export async function extractPdfContents(file: File): Promise<ScriptFileContents
     );
   }
 
-  const blocks = lines.map((l) => l.text).filter((text) => text.trim());
-  return { rawText: blocks.join("\n"), blocks };
+  const blocks = bloquesDesdePdf(lines);
+  return { rawText: blocks.map((block) => block.texto).join("\n"), blocks };
 }
 
 export async function readScriptFile(file: File): Promise<string> {
@@ -43,10 +44,5 @@ export async function readScriptContents(file: File): Promise<ScriptFileContents
     return extractPdfContents(file);
   }
   const rawText = await file.text();
-  const blocks = rawText
-    .replace(/\r\n/g, "\n")
-    .replace(/\r/g, "\n")
-    .split("\n")
-    .filter((line) => line.trim());
-  return { rawText, blocks };
+  return { rawText, blocks: bloquesDesdeTexto(rawText) };
 }

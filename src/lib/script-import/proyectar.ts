@@ -11,21 +11,48 @@ import type {
 import { catalogActorType } from "@/lib/session-cast";
 import { analizarBloque, proponerReparto } from "@/lib/script-import/importador";
 import { prepararEnsayo } from "@/lib/script-import/ensayo";
+import { bloquesDesdeTexto, type TextoBloque } from "@/lib/script-import/bloques";
 
-export type TextoBloque = { id: string; texto: string };
+type BloqueAnalizado = ReturnType<typeof analizarBloque>;
 
-/** Parte el texto en bloques sin sanitizeRawText (conserva comillas y rayas). */
-export function bloquesDesdeTexto(rawText: string): TextoBloque[] {
-  const normalizado = rawText.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-  const lineas = normalizado.split("\n");
-  const bloques: TextoBloque[] = [];
-  let indice = 0;
-  for (const linea of lineas) {
-    if (!linea.trim()) continue;
-    indice += 1;
-    bloques.push({ id: `b${indice}`, texto: linea });
+/** Primero reúne los renglones de cada intervención y después separa los incisos. */
+function* analizarBloques(
+  bloques: TextoBloque[],
+  reparto: Array<{ id: string; nombre: string }>,
+): Generator<BloqueAnalizado> {
+  const opciones = { reparto, incisosDudososComoAcotacion: true };
+  let anterior: BloqueAnalizado | null = null;
+  let renglones: string[] = [];
+
+  for (const bloque of bloques) {
+    const actual = analizarBloque(bloque.texto, opciones);
+    if (anterior) {
+      const adjuntable =
+        (actual.clase === "revision" && !/^[—–]/u.test(bloque.texto)) ||
+        (anterior.clase === "turno" && actual.clase === "acotacion" && !actual.escenica);
+      const ultimo = renglones[renglones.length - 1];
+      const sigueTurno =
+        anterior.clase === "rotulo" ||
+        (anterior.clase === "turno" && !/[.!?…]["'”’»)\]]*$/u.test(ultimo));
+      if (anterior.clase !== "estructura" && adjuntable && (!bloque.inicioParrafo || sigueTurno)) {
+        renglones.push(bloque.texto);
+        continue;
+      }
+      yield renglones.length === 1 ? anterior : analizarBloque(renglones.join("\n"), opciones);
+    }
+    anterior = actual;
+    renglones = [bloque.texto];
   }
-  return bloques;
+  if (anterior) {
+    yield renglones.length === 1 ? anterior : analizarBloque(renglones.join("\n"), opciones);
+  }
+}
+
+function textoCorrido(texto: string) {
+  return texto
+    .replace(/\s+/gu, " ")
+    .replace(/\s+([.,;:!?])/gu, "$1")
+    .trim();
 }
 
 function duracionLinea(text: string) {
@@ -42,7 +69,9 @@ function unirAcotaciones(
 ): string | null {
   const delTurno = bloque.fragmentos
     .filter((f: { tipo: string }) => f.tipo === "acotacion" || f.tipo === "tecnica")
-    .map((f: { desde: number; hasta: number }) => bloque.original.slice(f.desde, f.hasta).trim())
+    .map((f: { desde: number; hasta: number }) =>
+      textoCorrido(bloque.original.slice(f.desde, f.hasta)),
+    )
     .filter(Boolean)
     .map((texto: string) => {
       if (
@@ -111,153 +140,111 @@ export function buildScriptSetupFromImportador(
 
   const scenes: SceneRecord[] = [];
   const lines: ScriptLineWithCharacter[] = [];
-  let sceneOrder = 0;
-  let lineOrder = 0;
-  let continuacionDe: string[] = [];
+  const fragmentosPorRevisar: string[] = [];
   let pendingCues: string[] = [];
+  let pendingLocation: string | null = null;
   const actKeys = new Set<string>();
 
-  function ensureScene(title?: string) {
-    if (!scenes.length) {
-      sceneOrder += 1;
-      scenes.push({
-        id: `local-scene-${crypto.randomUUID()}`,
-        script_id: scriptId,
-        title: title?.trim() || "Escena 1",
-        location: null,
-        description: "Escena detectada al importar el libreto.",
-        sort_order: sceneOrder,
-        created_at: now,
-      });
-    }
-    return scenes[scenes.length - 1]!;
+  function guardarAcotacionesFinales() {
+    const scene = scenes.at(-1);
+    if (!scene || !pendingCues.length) return;
+    scene.description = [scene.description, ...pendingCues].filter(Boolean).join(" · ");
+    pendingCues = [];
   }
 
-  function nuevaEscena(titulo: string) {
-    sceneOrder += 1;
+  function nuevaEscena(titulo = "Escena " + (scenes.length + 1)) {
+    guardarAcotacionesFinales();
     const scene: SceneRecord = {
       id: `local-scene-${crypto.randomUUID()}`,
       script_id: scriptId,
-      title: titulo.trim() || `Escena ${sceneOrder}`,
-      location: null,
+      title: titulo,
+      location: pendingLocation,
       description: "Escena detectada al importar el libreto.",
-      sort_order: sceneOrder,
+      sort_order: scenes.length + 1,
       created_at: now,
     };
     scenes.push(scene);
-    pendingCues = [];
-    continuacionDe = [];
+    pendingLocation = null;
     return scene;
   }
 
-  for (const bloque of bloques) {
-    const analizado = analizarBloque(bloque.texto, {
-      reparto: reparto as Array<{ id: string; nombre: string; alias?: string[] }>,
-      continuacionDe,
-    });
+  function ensureScene() {
+    return scenes.at(-1) ?? nuevaEscena();
+  }
 
-    if (analizado.clase === "estructura") {
-      nuevaEscena(analizado.original.trim());
-      const act = analizado.original.match(
-        /(?:acto|jornada)\s+(?:\d+|[ivxlcdm]+|primer[oa]?|segund[oa]|tercer[oa]?)/iu,
-      );
-      if (act) actKeys.add(act[0].toLocaleLowerCase("es"));
-      continue;
-    }
-
-    if (analizado.clase === "metadato") {
-      if (!script.description?.includes(analizado.original.trim())) {
-        script.description = [script.description, analizado.original.trim()]
-          .filter(Boolean)
-          .join(" ");
+  for (const analizado of analizarBloques(bloques, reparto)) {
+    const texto = textoCorrido(analizado.original);
+    switch (analizado.clase) {
+      case "estructura": {
+        nuevaEscena(texto.replace(/^#{1,6}\s+/u, ""));
+        const act = texto.match(
+          /(?:acto|jornada)\s+(?:\d+|[ivxlcdm]+|primer[oa]?|segund[oa]|tercer[oa]?)/iu,
+        );
+        if (act) actKeys.add(act[0].toLocaleLowerCase("es"));
+        break;
       }
-      continuacionDe = [];
-      continue;
-    }
-
-    if (analizado.clase === "intencion") {
-      const scene = ensureScene();
-      const valor = analizado.fragmentos
-        .map((f: { desde: number; hasta: number }) => analizado.original.slice(f.desde, f.hasta))
-        .join("")
-        .trim();
-      scene.description = [scene.description, valor].filter(Boolean).join(" ");
-      continuacionDe = [];
-      continue;
-    }
-
-    if (analizado.clase === "rotulo") {
-      continuacionDe = [...analizado.hablantes];
-      continue;
-    }
-
-    if (analizado.clase === "tecnica" || analizado.clase === "acotacion") {
-      const texto = analizado.original.trim();
-      pendingCues.push(
-        (texto.startsWith("(") && texto.endsWith(")")) ||
-          (texto.startsWith("[") && texto.endsWith("]"))
-          ? texto.slice(1, -1).trim()
-          : texto,
-      );
-      continuacionDe = [];
-      continue;
-    }
-
-    if (analizado.clase === "revision") {
-      const scene = ensureScene();
-      lineOrder += 1;
-      lines.push({
-        id: `local-line-${crypto.randomUUID()}`,
-        scene_id: scene.id,
-        character_id: null,
-        line_order: lineOrder,
-        text: analizado.original.trim(),
-        cue: pendingCues.length ? pendingCues.join(" · ") : null,
-        duration_seconds: duracionLinea(analizado.original),
-        created_at: now,
-        character: null,
-      });
-      pendingCues = [];
-      continuacionDe = [];
-      continue;
-    }
-
-    if (analizado.clase === "turno") {
-      const scene = ensureScene();
-      const preparado = prepararEnsayo(analizado, { mostrarAcotaciones: false });
-      const cue = unirAcotaciones(analizado, pendingCues);
-      pendingCues = [];
-      const speakerId = analizado.hablantes[0] ?? null;
-      const character = speakerId ? (byId.get(speakerId) ?? null) : null;
-
-      if (preparado.textoHablado.trim()) {
-        lineOrder += 1;
+      case "transicion": {
+        const scene = nuevaEscena();
+        scene.description = texto;
+        scene.location =
+          texto.match(/\b(?:está[n]?|transcurre|ocurre) en ([^.!?]+)/iu)?.[1].trim() ?? null;
+        break;
+      }
+      case "metadato": {
+        const lugar = texto.match(/^lugar\b[^:]*:\s*(.*)$/iu)?.[1].replace(/\.$/u, "");
+        if (lugar) {
+          const scene = scenes.at(-1);
+          if (scene) scene.location = lugar;
+          else pendingLocation = lugar;
+        }
+        break;
+      }
+      case "intencion": {
+        const scene = ensureScene();
+        scene.description = [scene.description, texto].filter(Boolean).join(" ");
+        break;
+      }
+      case "tecnica":
+      case "acotacion": {
+        const cue = unirAcotaciones(analizado, []);
+        if (cue) pendingCues.push(cue);
+        break;
+      }
+      case "turno": {
+        const scene = ensureScene();
+        const preparado = prepararEnsayo(analizado, { mostrarAcotaciones: false });
+        const character = byId.get(analizado.hablantes[0]);
+        if (preparado.requiereRevision || !character) {
+          fragmentosPorRevisar.push(analizado.original);
+          break;
+        }
+        const cue = unirAcotaciones(analizado, pendingCues);
+        pendingCues = [];
+        if (!preparado.textoHablado) {
+          if (cue) pendingCues.push(cue);
+          break;
+        }
         lines.push({
           id: `local-line-${crypto.randomUUID()}`,
           scene_id: scene.id,
-          character_id: character?.id ?? null,
-          line_order: lineOrder,
+          character_id: character.id,
+          line_order: lines.length + 1,
           text: preparado.textoHablado,
           cue,
           duration_seconds: duracionLinea(preparado.textoHablado),
           created_at: now,
           character,
         });
-      } else if (cue) {
-        // Solo acotación/señal: no crea línea de memorización ni micrófono.
-        // Queda en cue pendiente de la siguiente línea hablada, o se descarta si no hay más.
-        pendingCues.push(cue);
+        break;
       }
-
-      // Un turno completo no arrastra continuación; un rótulo vacío sí.
-      continuacionDe = preparado.textoHablado.trim() ? [] : [...analizado.hablantes];
-      continue;
+      case "revision":
+        fragmentosPorRevisar.push(analizado.original);
+        break;
     }
-
-    continuacionDe = [];
   }
 
   ensureScene();
+  guardarAcotacionesFinales();
 
   // Personajes que no hablaron ni estaban declarados: se mantienen si hay líneas con su id.
   const usedIds = new Set(lines.map((l) => l.character_id).filter(Boolean) as string[]);
@@ -284,5 +271,6 @@ export function buildScriptSetupFromImportador(
     scene: scenes[0] ?? null,
     characters: keptCharacters,
     lines: consolidateScriptLines(lines),
+    fragmentosPorRevisar,
   };
 }

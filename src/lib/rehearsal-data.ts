@@ -97,6 +97,7 @@ export type ScriptSetup = {
   scene: SceneRecord | null;
   characters: CharacterRecord[];
   lines: ScriptLineWithCharacter[];
+  fragmentosPorRevisar?: string[];
 };
 
 export type ScriptDetails = {
