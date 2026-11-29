@@ -1370,6 +1370,8 @@ function Ensayo() {
     stopPlaybackAudio();
     setIsSpeaking(false);
     setTranscript("");
+    // Con 2+ humanos el siguiente turno debe esperar «Listo»; no dejar micArmed del turno anterior.
+    setMicArmed(false);
     failedLineIdRef.current = null;
 
     recordLineNote(currentLine, opts);
