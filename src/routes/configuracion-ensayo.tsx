@@ -1089,7 +1089,6 @@ function ConfigEnsayo() {
                         </VoiceSelectBoundary>
                       )}
                       <MiniValue label="Emoción base" value={character.base_emotion ?? "Neutral"} />
-                      <div />
                       <DropdownMenu>
                         <DropdownMenuTrigger asChild>
                           <button
