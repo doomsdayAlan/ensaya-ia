@@ -3,6 +3,8 @@ import assert from "node:assert/strict";
 import type { RawPdfLine } from "../ai/script-parser";
 import { bloquesDesdePdf, separarObras } from "./bloques";
 import { buildScriptSetupFromImportador } from "./proyectar";
+import { consolidateScriptLines } from "../consolidate-script-lines";
+import { asignarParlamentosCompartidos, nombreDeHablantes } from "../script-line-speakers";
 
 test("La importación conserva un parlamento envuelto y abre la escena indicada en prosa", () => {
   const rawText = [
@@ -41,6 +43,110 @@ test("La importación conserva un parlamento envuelto y abre la escena indicada 
   );
   assert.match(setup.lines[0].cue ?? "", /Busca una carta entre los asientos/u);
   assert.equal(setup.script?.raw_text, rawText);
+});
+
+test("Una réplica en conjunto usa una sola línea y cada personaje mantiene su papel", () => {
+  const rawText = [
+    "Personajes: Nora, Elías y Leo.",
+    "Escena I",
+    "NORA: Escuché pasos en la escalera.",
+    "NORA Y ELÍAS: (En voz baja) Apaguemos el farol.",
+    "NORA: Dejo la llave en el cajón.",
+    "ELÍAS: Me quedo aquí.",
+  ].join("\n");
+  const setup = buildScriptSetupFromImportador({ title: "La escalera", rawText }, "usuario");
+  assert.deepEqual(
+    setup.characters.map(({ name }) => name),
+    ["Nora", "Elías", "Leo"],
+  );
+  const nora = setup.characters[0];
+  const elias = setup.characters[1];
+  const compartida = setup.lines[1];
+  assert.deepEqual(compartida.speaker_ids, [nora.id, elias.id]);
+  assert.equal(nombreDeHablantes(compartida, setup.characters), "Nora y Elías");
+  assert.equal(compartida.text, "Apaguemos el farol.");
+  assert.match(compartida.cue ?? "", /En voz baja/iu);
+  assert.equal(consolidateScriptLines(setup.lines).length, 4);
+  for (const personaje of [nora, elias]) {
+    const ensayo = asignarParlamentosCompartidos(
+      setup.lines,
+      setup.characters,
+      new Set([personaje.id]),
+      personaje.id,
+    );
+    assert.equal(ensayo[1].character_id, personaje.id);
+    assert.equal(ensayo[1].id, compartida.id);
+    assert.equal(ensayo.filter(({ text }) => text === compartida.text).length, 1);
+  }
+  const dupla = asignarParlamentosCompartidos(
+    setup.lines,
+    setup.characters,
+    new Set([nora.id, elias.id]),
+    elias.id,
+  );
+  assert.equal(dupla[1].character_id, elias.id);
+  assert.equal(dupla.length, setup.lines.length);
+  assert.equal(compartida.character_id, nora.id);
+});
+
+test("Un parlamento puede ser la única intervención de ambos personajes declarados", () => {
+  const rawText = [
+    "Personajes: Sara e Irene.",
+    "Escena I",
+    "SARA E IRENE",
+    "Aquí está la caja.",
+    "Fin.",
+    "",
+  ].join("\n");
+  const setup = buildScriptSetupFromImportador({ title: "La caja", rawText }, "usuario");
+  assert.deepEqual(
+    setup.characters.map(({ name }) => name),
+    ["Sara", "Irene"],
+  );
+  assert.equal(setup.lines.length, 1);
+  assert.deepEqual(
+    setup.lines[0].speaker_ids,
+    setup.characters.map(({ id }) => id),
+  );
+});
+
+test("Un rótulo conjunto dudoso acaba en revisión, lejos del turno anterior", () => {
+  const rawText = [
+    "Personajes: Mara y Pablo.",
+    "Escena I",
+    "MARA: Ya encontré el papel.",
+    "Mara y Iris: Le falta la firma.",
+    "PABLO: Buscaré el sello.",
+    "Fin.",
+  ].join("\n");
+  const setup = buildScriptSetupFromImportador({ title: "El papel", rawText }, "usuario");
+  assert.deepEqual(
+    setup.characters.map(({ name }) => name),
+    ["Mara", "Pablo"],
+  );
+  assert.deepEqual(
+    setup.lines.map(({ text }) => text),
+    ["Ya encontré el papel.", "Buscaré el sello."],
+  );
+  assert.ok(setup.fragmentosPorRevisar?.includes("Mara y Iris: Le falta la firma."));
+});
+
+test("Un nombre completo con y se conserva cuando figura como un papel en el reparto", () => {
+  const rawText = [
+    "Personajes:",
+    "• Vidal y Valle — portero de la estación",
+    "• Ana",
+    "Escena I",
+    "VIDAL Y VALLE: Cierro la estación a las seis.",
+    "ANA: Regreso mañana.",
+  ].join("\n");
+  const setup = buildScriptSetupFromImportador({ title: "La estación", rawText }, "usuario");
+  assert.deepEqual(
+    setup.characters.map(({ name }) => name),
+    ["Vidal y Valle", "Ana"],
+  );
+  assert.equal(setup.lines[0].character?.name, "Vidal y Valle");
+  assert.equal(setup.lines[0].speaker_ids, undefined);
 });
 
 test("El texto sin atribución queda en revisión y un narrador del reparto conserva su voz", () => {

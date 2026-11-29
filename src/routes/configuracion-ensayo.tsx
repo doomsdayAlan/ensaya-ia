@@ -39,6 +39,7 @@ import {
 import { getGrupoParaScript, isLibretoEnGrupo, isMiembroDelGrupo } from "@/lib/grupos-api";
 import { getLocalScriptSetup, updateLocalCharacter } from "@/lib/local-library";
 import { voiceDisplayName } from "@/lib/azure-voices";
+import { idsDeHablantes } from "@/lib/script-line-speakers";
 import {
   assignCharactersToHumans,
   computeConflictMatrixInMemory,
@@ -580,13 +581,19 @@ function ConfigEnsayo() {
           ? line.character_id
           : null;
       const byName = line.character?.name?.trim().toUpperCase();
-      const characterId = byCharacterId ?? (byName ? (nameToId.get(byName) ?? null) : null);
-      if (!characterId) continue;
+      const individual = byCharacterId ?? (byName ? (nameToId.get(byName) ?? null) : null);
+      const hablantes = line.speaker_ids?.length
+        ? idsDeHablantes(line).filter((id) => characters.some((character) => character.id === id))
+        : individual
+          ? [individual]
+          : [];
       const words = line.text.trim().split(/\s+/).filter(Boolean).length;
-      const current = byId.get(characterId) ?? { words: 0, lines: 0 };
-      current.words += words;
-      current.lines += 1;
-      byId.set(characterId, current);
+      for (const characterId of hablantes) {
+        const current = byId.get(characterId) ?? { words: 0, lines: 0 };
+        current.words += words;
+        current.lines += 1;
+        byId.set(characterId, current);
+      }
     }
     return byId;
   }, [setup?.characters, setup?.lines]);

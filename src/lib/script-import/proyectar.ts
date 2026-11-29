@@ -9,6 +9,7 @@ import type {
   ScriptSetup,
 } from "@/lib/rehearsal-data";
 import { catalogActorType } from "@/lib/session-cast";
+import { idsDeHablantes } from "@/lib/script-line-speakers";
 import {
   analizarBloque,
   leerRepartoDeclarado,
@@ -346,7 +347,8 @@ export function buildScriptSetupFromImportador(
           conservarSaltos,
           recomponerCortes: true,
         });
-        const character = byId.get(analizado.hablantes[0]);
+        const hablantes: string[] = analizado.hablantes;
+        const character = byId.get(hablantes[0]);
         if (preparado.requiereRevision || !character) {
           revisionImportacion.push({
             texto: analizado.original,
@@ -373,9 +375,10 @@ export function buildScriptSetupFromImportador(
           id: `local-line-${crypto.randomUUID()}`,
           scene_id: scene.id,
           character_id: character.id,
+          ...(hablantes.length > 1 ? { speaker_ids: hablantes } : {}),
           line_order: lines.length + 1,
           text: preparado.textoHablado,
-          confianza: confianzaPorId.get(character.id),
+          confianza: Math.min(...hablantes.map((id) => confianzaPorId.get(id) ?? UMBRAL_CONFIANZA)),
           cue,
           duration_seconds: duracionLinea(preparado.textoHablado),
           created_at: now,
@@ -401,7 +404,7 @@ export function buildScriptSetupFromImportador(
   guardarAcotacionesFinales();
 
   // Personajes que no hablaron ni estaban declarados: se mantienen si hay líneas con su id.
-  const usedIds = new Set(lines.map((l) => l.character_id).filter(Boolean) as string[]);
+  const usedIds = new Set(lines.flatMap(idsDeHablantes));
   const declared = new Set(
     propuestas
       .filter((p) => p.apoyo === "declarado" || p.apoyo === "rotulo_repetido")

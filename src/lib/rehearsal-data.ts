@@ -79,6 +79,8 @@ export type TeleprompterRecordingRecord = Tables<"teleprompter_recordings">;
 
 export type ScriptLineWithCharacter = ScriptLineRecord & {
   character: CharacterRecord | null;
+  /** IDs en el orden del rótulo cuando varios personajes comparten una réplica. */
+  speaker_ids?: string[];
   /** Evidencia de atribución al importar, de 0 a 100. */
   confianza?: number;
 };

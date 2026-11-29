@@ -12,6 +12,7 @@ import {
   transicionDeEscena,
 } from "./formatos";
 import type { TextoBloque } from "./bloques";
+import { dividirRotuloCompartido } from "../script-line-speakers";
 
 const letras = /[\p{L}\p{N}]/u;
 const cierres = { "(": ")", "[": "]" };
@@ -189,7 +190,7 @@ function resolverHablantes(nombre, indice) {
     indice.get(clavePersonaje(valor)) ?? indice.get("sin acento: " + claveSinAcentos(valor));
   const exacto = buscar(nombre);
   if (exacto) return exacto.size === 1 ? [...exacto] : [];
-  const nombres = nombre.split(/\s+(?:y|e)\s+/iu);
+  const nombres = dividirRotuloCompartido(nombre);
   if (nombres.length === 1) return [];
   const ids = nombres.map(buscar);
   if (ids.some((s) => !s || s.size !== 1)) return [];
@@ -297,7 +298,7 @@ function posibleNombre(s, enLista = false) {
     );
 }
 
-function nombresEnLista(texto) {
+function nombresEnLista(texto, fichaIndividual = false) {
   const nombres = [];
   for (const ficha of texto.split(/[;\n]/u)) {
     for (const [indice, campo] of ficha.split(",").entries()) {
@@ -309,7 +310,10 @@ function nombresEnLista(texto) {
       )
         break;
       const antesDeDescripcion = contenido.split(/\s+[—–-]\s+|\s+[[(]/u)[0];
-      for (const entrada of antesDeDescripcion.split(/\s+(?:y|e)\s+/iu)) {
+      const renglones = fichaIndividual
+        ? [antesDeDescripcion]
+        : dividirRotuloCompartido(antesDeDescripcion);
+      for (const entrada of renglones) {
         const cita = entrada.trim().replace(/[.;]$/u, "");
         const etiqueta = cita.replace(/^(?:[-–—•●*]\s+|\d+[.)]\s+)/u, "");
         const familiar = /^su (mamá|papá|madre|padre)$/iu.exec(etiqueta);
@@ -349,7 +353,7 @@ export function leerRepartoDeclarado(bloques: readonly TextoBloque[]) {
         break;
       const marcada = viñeta.test(texto);
       if (!marcada && (enEncabezado.length || /[:!?¿¡]/u.test(texto))) break;
-      const nombres = nombresEnLista(texto);
+      const nombres = nombresEnLista(texto, marcada);
       if (!nombres.length || nombres.some(({ nombre }) => vistos.has(clavePersonaje(nombre))))
         break;
       // Con rótulo de reparto se aceptan nombres desnudos y fichas con descripción.
@@ -378,7 +382,8 @@ export function leerRepartoDeclarado(bloques: readonly TextoBloque[]) {
             nombresEnLista(texto).length,
         )
       ) {
-        for (const bloque of lista) guardar(bloque, nombresEnLista(bloque.texto));
+        for (const bloque of lista)
+          guardar(bloque, nombresEnLista(bloque.texto, viñeta.test(bloque.texto)));
       }
     }
   }
@@ -404,6 +409,8 @@ export function proponerReparto(bloques) {
       if (declarados.size > 1) return;
       k = [...declarados][0];
     }
+    if (clase === "rotulo" && !porNombre.has(k) && dividirRotuloCompartido(nombre).length > 1)
+      return;
     if (!porNombre.has(k)) porNombre.set(k, { nombre, evidencias: [], separadores: new Set() });
     const propuesta = porNombre.get(k);
     propuesta.evidencias.push({ blockId, cita, clase });

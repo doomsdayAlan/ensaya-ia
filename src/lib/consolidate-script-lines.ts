@@ -14,6 +14,8 @@ export function consolidateScriptLines(
     const last = consolidated[consolidated.length - 1];
     const sameSpeaker =
       last &&
+      !last.speaker_ids?.length &&
+      !line.speaker_ids?.length &&
       last.character_id === line.character_id &&
       last.scene_id === line.scene_id &&
       !line.cue;

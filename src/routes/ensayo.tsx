@@ -48,6 +48,7 @@ import {
   roleLabelFor,
   rolesForSession,
 } from "@/lib/session-cast";
+import { asignarParlamentosCompartidos, nombreDeHablantes } from "@/lib/script-line-speakers";
 import {
   buildFeedback,
   canUseSpeechRecognition,
@@ -258,10 +259,6 @@ function Ensayo() {
   const preferredVoice = profileData?.profile?.preferred_voice ?? null;
 
   const loading = (rehearsalLoading && !activeConfig) || setupLoading;
-  const lines = useMemo(() => consolidateScriptLines(setup?.lines ?? []), [setup?.lines]);
-  const currentLine = lines[activeLineIndex] ?? null;
-  const nextLine = lines[activeLineIndex + 1] ?? null;
-  const afterLine = lines[activeLineIndex + 2] ?? null;
   const selectedCharacterId =
     activeConfig?.selectedCharacterId ?? latest?.selected_character_id ?? null;
   const selectedCharacter =
@@ -277,9 +274,6 @@ function Ensayo() {
   const isLecturaMode = mode === "lectura";
   const grupoId = activeConfig?.grupoId ?? null;
   const useProfileVoiceForAll = activeConfig?.useProfileVoiceForAll ?? false;
-  const total = lines.length || latest?.total_lines || 1;
-  const completed = Math.min(total, Math.max(activeLineIndex, scoresRef.current.length));
-  const progress = Math.min(100, Math.round((completed / total) * 100));
   const sessionRoles = useMemo(
     () =>
       rolesForSession({
@@ -288,6 +282,23 @@ function Ensayo() {
       }),
     [selectedCharacterId, activeConfig?.sessionCast],
   );
+  const humanCharacterIds = useMemo(() => humanIdsFor(sessionRoles), [sessionRoles]);
+  const lines = useMemo(
+    () =>
+      asignarParlamentosCompartidos(
+        consolidateScriptLines(setup?.lines ?? []),
+        setup?.characters ?? [],
+        humanCharacterIds,
+        selectedCharacterId,
+      ),
+    [setup?.lines, setup?.characters, humanCharacterIds, selectedCharacterId],
+  );
+  const currentLine = lines[activeLineIndex] ?? null;
+  const nextLine = lines[activeLineIndex + 1] ?? null;
+  const afterLine = lines[activeLineIndex + 2] ?? null;
+  const total = lines.length || latest?.total_lines || 1;
+  const completed = Math.min(total, Math.max(activeLineIndex, scoresRef.current.length));
+  const progress = Math.min(100, Math.round((completed / total) * 100));
   const isPresencial = isPresencialCast(activeConfig?.sessionCast);
   const participantNames = useMemo(
     () => participantNamesInCast(activeConfig?.sessionCast),
@@ -300,7 +311,6 @@ function Ensayo() {
   const isHumanTurn = Boolean(humanTurnLabel);
   const currentCharacterName = currentLine?.character?.name?.toUpperCase() ?? "PERSONAJE";
   const speechOk = canUseSpeechRecognition() && canUseSpeechSynthesis();
-  const humanCharacterIds = useMemo(() => humanIdsFor(sessionRoles), [sessionRoles]);
   const nextAfterCurrent = useMemo(() => {
     for (let i = activeLineIndex + 1; i < lines.length; i += 1) {
       const line = lines[i];
@@ -2216,12 +2226,24 @@ function Ensayo() {
           <LineCard
             title="Línea actual"
             line={currentLine}
+            reparto={setup?.characters ?? []}
             roles={sessionRoles}
             active
             speaking={isSpeaking && !isHumanTurn}
           />
-          <LineCard title="Siguiente línea" line={nextLine} roles={sessionRoles} />
-          <LineCard title="Después" line={afterLine} roles={sessionRoles} faded />
+          <LineCard
+            title="Siguiente línea"
+            line={nextLine}
+            reparto={setup?.characters ?? []}
+            roles={sessionRoles}
+          />
+          <LineCard
+            title="Después"
+            line={afterLine}
+            reparto={setup?.characters ?? []}
+            roles={sessionRoles}
+            faded
+          />
 
           <div className="bg-card border border-border/60 rounded-xl p-4 mt-6 flex flex-wrap items-center justify-between gap-4">
             <div className="text-xs">
@@ -2508,6 +2530,7 @@ function Ensayo() {
 function LineCard({
   title,
   line,
+  reparto,
   roles,
   active,
   faded,
@@ -2515,6 +2538,7 @@ function LineCard({
 }: {
   title: string;
   line: ScriptLineWithCharacter | null;
+  reparto: Parameters<typeof nombreDeHablantes>[1];
   roles: ReturnType<typeof rolesForSession>;
   active?: boolean;
   faded?: boolean;
@@ -2540,7 +2564,7 @@ function LineCard({
           <>
             <div className="flex items-center gap-2 mb-2">
               <span className={`text-sm font-semibold ${tone}`}>
-                {line.character?.name.toUpperCase() ?? "NARRADOR"} ({role})
+                {(nombreDeHablantes(line, reparto) || "Narrador").toLocaleUpperCase("es")} ({role})
               </span>
               <Wave active={Boolean(active && speaking)} />
               {!active && (

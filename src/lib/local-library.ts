@@ -12,6 +12,7 @@ import {
   splitNamedCue,
 } from "@/lib/script-text";
 import { consolidateScriptLines } from "@/lib/consolidate-script-lines";
+import { dividirRotuloCompartido, nombreDeHablantes } from "@/lib/script-line-speakers";
 import { DEMO_SCRIPT_ID, getDemoScriptSetup } from "@/lib/demo-script";
 import { readJson, writeJson } from "@/lib/browser";
 import { LEGACY_STORAGE } from "@/lib/legacy-migration";
@@ -395,11 +396,16 @@ export function duplicateLocalSetup(setup: ScriptSetup, userId: string) {
       sceneIdMap.get(line.scene_id) ?? scenes[0]?.id ?? `local-scene-${crypto.randomUUID()}`;
     const characterId = line.character_id ? (charIdMap.get(line.character_id) ?? null) : null;
     const character = characters.find((item) => item.id === characterId) ?? null;
+    const speakerIds = line.speaker_ids?.flatMap((id) => {
+      const idNuevo = charIdMap.get(id);
+      return idNuevo ? [idNuevo] : [];
+    });
     return {
       ...line,
       id: `local-line-${crypto.randomUUID()}`,
       scene_id: sceneId,
       character_id: characterId,
+      speaker_ids: speakerIds,
       character,
       created_at: now,
     };
@@ -440,10 +446,12 @@ Compañero:
 Aquí responde el otro personaje.`;
 
 export function dialogueFromSetup(scriptId: string) {
-  const setup = getLocalScriptSetup(scriptId);
+  const setup = readLibrary().setups[scriptId] ?? getLocalScriptSetup(scriptId);
   if (!setup?.lines.length) return STARTER_DIALOGUE;
   const formatLines = (lines: typeof setup.lines) =>
-    lines.map((line) => `${line.character?.name ?? "Actor"}:\n${line.text}`).join("\n\n");
+    lines
+      .map((line) => (nombreDeHablantes(line, setup.characters) || "Actor") + ":\n" + line.text)
+      .join("\n\n");
   if (setup.scenes.length <= 1) return formatLines(setup.lines);
   return setup.scenes
     .map((scene) => {
@@ -477,12 +485,36 @@ export function rewriteLocalScriptDialogue(scriptId: string, userId: string, raw
   if (!current?.script) throw new Error("No se encontro el libreto local.");
 
   const now = new Date().toISOString();
-  const names = Array.from(
-    new Set(allLines.map((line) => line.characterName).filter(Boolean)),
-  ) as string[];
   const existingByName = new Map(
     current.characters.map((character) => [character.name.trim().toUpperCase(), character]),
   );
+  const nombresIndividuales = new Map(
+    current.characters.map((personaje) => [personaje.name.trim().toUpperCase(), personaje.name]),
+  );
+  for (const { characterName } of allLines) {
+    if (characterName && dividirRotuloCompartido(characterName).length === 1) {
+      const clave = characterName.toUpperCase();
+      if (!nombresIndividuales.has(clave)) nombresIndividuales.set(clave, characterName);
+    }
+  }
+  const hablantesPorRotulo = new Map<string, string[]>();
+  for (const { characterName } of allLines) {
+    if (!characterName || hablantesPorRotulo.has(characterName)) continue;
+    const exacto = existingByName.get(characterName.toUpperCase());
+    const partes = dividirRotuloCompartido(characterName);
+    const existentes = partes.map((parte) => nombresIndividuales.get(parte.toUpperCase()));
+    const compartido = !exacto && partes.length > 1;
+    if (compartido && existentes.some((nombre) => !nombre)) {
+      throw new Error(
+        "Agrega cada personaje por separado antes del parlamento de " + characterName + ".",
+      );
+    }
+    hablantesPorRotulo.set(
+      characterName,
+      compartido ? [...new Set(existentes as string[])] : [exacto?.name ?? characterName],
+    );
+  }
+  const names = [...new Set([...hablantesPorRotulo.values()].flat())];
   const assignVoice = createCastAssigner(current.characters.map((character) => character.voice));
   const characters: CharacterRecord[] = names.map((name, order) => {
     const prev = existingByName.get(name.toUpperCase());
@@ -519,13 +551,19 @@ export function rewriteLocalScriptDialogue(scriptId: string, userId: string, raw
   const lines = sceneLineGroups.flatMap((group, sceneIndex) => {
     const scene = scenes[sceneIndex]!;
     return group.lines.map((line, order) => {
-      const character = line.characterName
-        ? (byName.get(line.characterName.toUpperCase()) ?? null)
-        : null;
+      const hablantes = line.characterName
+        ? (hablantesPorRotulo.get(line.characterName) ?? [])
+        : [];
+      const character = hablantes.length ? (byName.get(hablantes[0].toUpperCase()) ?? null) : null;
+      const speakerIds = hablantes.flatMap((nombre) => {
+        const id = byName.get(nombre.toUpperCase())?.id;
+        return id ? [id] : [];
+      });
       return {
         id: `local-line-${crypto.randomUUID()}`,
         scene_id: scene.id,
         character_id: character?.id ?? null,
+        ...(speakerIds.length > 1 ? { speaker_ids: speakerIds } : {}),
         line_order: order + 1,
         text: line.text,
         cue: null,

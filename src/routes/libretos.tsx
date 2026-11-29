@@ -69,6 +69,7 @@ import { consolidateScriptLines } from "@/lib/consolidate-script-lines";
 import { dialogueFromSetup } from "@/lib/local-library";
 import { bloquesDesdeTexto, separarObras, type TextoBloque } from "@/lib/script-import/bloques";
 import { buildScriptSetupFromImportador } from "@/lib/script-import/proyectar";
+import { nombreDeHablantes } from "@/lib/script-line-speakers";
 
 const IMPORT_TIMEOUT_MS = 8000;
 
@@ -80,13 +81,16 @@ function formatDialogueFromSetup(setup: ScriptSetup): string {
     byScene.set(line.scene_id, list);
   }
   const blocks: string[] = setup.lines.some((line) => line.text.includes("\n")) ? ["Verso"] : [];
+  if (setup.lines.some((line) => line.speaker_ids?.length)) {
+    blocks.push("Personajes:", ...setup.characters.map((character) => "• " + character.name), "");
+  }
   for (const scene of setup.scenes) {
     blocks.push(scene.title);
     if (scene.location) blocks.push("Lugar: " + scene.location);
     const lines = byScene.get(scene.id) ?? [];
     for (const line of lines) {
       if (line.cue) blocks.push("", `(${line.cue})`);
-      const name = line.character?.name?.trim();
+      const name = nombreDeHablantes(line, setup.characters).trim();
       blocks.push(name ? `${name}: ${line.text}` : line.text);
     }
     blocks.push("");
@@ -276,7 +280,7 @@ function Libretos() {
         act_count: Math.max(1, editForm.act_count),
         description: editForm.description.trim() || null,
       });
-      if (editForm.dialogue.trim()) {
+      if (editForm.dialogue.trim() && editForm.dialogue !== dialogueFromSetup(selectedScript.id)) {
         await updateScriptDialogue(selectedScript.id, editForm.dialogue);
       }
       return updated;
@@ -522,7 +526,7 @@ function Libretos() {
       };
 
       const normalizeDialogue = (value: string) => value.replace(/\r\n/g, "\n").trim();
-      const originalDialogue = formatDialogueFromSetup(renamedSetup);
+      const originalDialogue = formatDialogueFromSetup(reviewResult.setup);
       if (normalizeDialogue(reviewDialogue) !== normalizeDialogue(originalDialogue)) {
         // Diálogo editado: nuevo analizador local (no reanaliza si solo hubo renombres).
         const reparsed = buildScriptSetupFromImportador(
