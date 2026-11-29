@@ -59,8 +59,10 @@ class VoiceSelectBoundary extends Component<
     if (this.state.failed) {
       return (
         <div>
-          <p className="text-[10px] tracking-[0.2em] text-muted-foreground uppercase">Voz</p>
-          <p className="mt-1 text-sm text-foreground">{this.props.fallbackLabel}</p>
+          <p className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase">Voz</p>
+          <p className="mt-1 flex h-9 w-full items-center rounded-lg border border-input bg-surface px-2.5 text-xs text-foreground">
+            {this.props.fallbackLabel}
+          </p>
         </div>
       );
     }
@@ -972,7 +974,6 @@ function ConfigEnsayo() {
                     ? "Tú"
                     : "Voz";
                 const assignedName = castMember?.participantName?.trim() || "";
-                const interpretValue = isGroupMode ? assignedName : active ? "__self__" : "";
 
                 const chooseCharacter = () => {
                   // Elegir personaje no borra el reparto presencial (solo se usa en grupo).
@@ -982,7 +983,11 @@ function ConfigEnsayo() {
                 return (
                   <div key={character.id} className="space-y-2">
                     <div
-                      className={`w-full grid grid-cols-[auto_1fr_1fr_1fr_auto] gap-3 items-center border rounded-lg p-3 text-left transition ${
+                      className={`w-full grid gap-2 sm:gap-3 items-start border rounded-lg p-3 text-left transition ${
+                        isGroupMode
+                          ? "grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+                          : "grid-cols-[minmax(0,auto)_minmax(0,1fr)_minmax(0,1fr)_auto]"
+                      } ${
                         active || Boolean(castMember)
                           ? "bg-primary/10 border-primary/50"
                           : "bg-surface/60 border-border/40 hover:border-primary/30"
@@ -991,16 +996,16 @@ function ConfigEnsayo() {
                       <button
                         type="button"
                         onClick={chooseCharacter}
-                        className="flex items-center gap-3 min-w-[140px] text-left"
+                        className="flex max-w-[7.25rem] sm:max-w-none items-center gap-2 sm:gap-3 min-w-0 sm:min-w-[140px] self-start mt-[1.375rem] text-left"
                       >
-                        <div className="w-9 h-9 rounded-full bg-primary/15 grid place-items-center text-primary text-sm font-semibold">
+                        <div className="w-8 h-8 sm:w-9 sm:h-9 shrink-0 rounded-full bg-primary/15 grid place-items-center text-primary text-sm font-semibold">
                           {character.name?.[0] || "?"}
                         </div>
-                        <div>
-                          <div className="text-sm flex items-center gap-1.5">
-                            {character.name}
+                        <div className="min-w-0">
+                          <div className="text-sm flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">{character.name}</span>
                             <span
-                              className={`text-[10px] px-1.5 py-0.5 rounded ${
+                              className={`shrink-0 text-[10px] px-1.5 py-0.5 rounded ${
                                 tag !== "Voz"
                                   ? "bg-primary text-primary-foreground"
                                   : "bg-accent text-accent-foreground"
@@ -1009,60 +1014,43 @@ function ConfigEnsayo() {
                               {tag}
                             </span>
                           </div>
-                          <div className="text-xs text-muted-foreground">
+                          <div className="text-xs text-muted-foreground truncate">
                             {character.role ?? "Sin rol"}
                           </div>
                         </div>
                       </button>
-                      <label className="block min-w-[120px]">
-                        <span className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase">
-                          Interpreta
-                        </span>
-                        <select
-                          value={interpretValue}
-                          onChange={(event) => {
-                            const value = event.target.value;
-                            if (isGroupMode) {
+                      {isGroupMode ? (
+                        <label className="block min-w-[120px]">
+                          <span className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase">
+                            Interpreta
+                          </span>
+                          <select
+                            value={assignedName}
+                            onChange={(event) => {
+                              const value = event.target.value;
                               setSessionCast((current) =>
                                 assignParticipantToCharacter(current, character.id, value || null),
                               );
                               if (value) {
                                 setSelectedCharacterId((cur) => cur ?? character.id);
                               }
-                              return;
-                            }
-                            // Individual / lectura: solo Tú o Voz; no escribir nombres de participantes.
-                            if (value === "__self__") {
-                              setSelectedCharacterId(character.id);
-                            } else if (selectedCharacterId === character.id) {
-                              const other =
-                                (setup?.characters || []).find(
-                                  (item) => item && item.id !== character.id,
-                                )?.id ?? null;
-                              setSelectedCharacterId(other);
-                            }
-                          }}
-                          className="mt-1 w-full bg-surface border border-input rounded-lg px-2 py-1.5 text-xs focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring"
-                        >
-                          <option value="">Voz (IA)</option>
-                          {isGroupMode ? (
-                            <>
-                              {namedParticipants.map((person) => (
-                                <option key={person} value={person}>
-                                  {person}
-                                </option>
-                              ))}
-                              {assignedName && !namedParticipants.includes(assignedName) ? (
-                                <option value={assignedName}>{assignedName}</option>
-                              ) : null}
-                            </>
-                          ) : (
-                            <option value="__self__">Tú</option>
-                          )}
-                        </select>
-                      </label>
+                            }}
+                            className="mt-1 h-9 w-full bg-surface border border-input rounded-lg px-2.5 text-xs text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring"
+                          >
+                            <option value="">Voz (IA)</option>
+                            {namedParticipants.map((person) => (
+                              <option key={person} value={person}>
+                                {person}
+                              </option>
+                            ))}
+                            {assignedName && !namedParticipants.includes(assignedName) ? (
+                              <option value={assignedName}>{assignedName}</option>
+                            ) : null}
+                          </select>
+                        </label>
+                      ) : null}
                       {tag !== "Voz" ? (
-                        <MiniValue label="Voz" value="Micrófono" />
+                        <MiniValue label="Voz" value={isGroupMode ? "Micrófono" : "Tu voz"} />
                       ) : (
                         <VoiceSelectBoundary fallbackLabel={voiceDisplayName(character.voice)}>
                           <VoiceSelect
@@ -1094,7 +1082,7 @@ function ConfigEnsayo() {
                           <button
                             type="button"
                             aria-label={`Acciones de ${character.name}`}
-                            className="p-1 text-muted-foreground"
+                            className="self-start mt-[1.375rem] p-1 text-muted-foreground"
                           >
                             <MoreVertical className="w-4 h-4" />
                           </button>
@@ -1378,8 +1366,8 @@ function MiniValue({
 }) {
   return (
     <div>
-      <div className="text-[10px] text-muted-foreground mb-0.5">{label}</div>
-      <div className="w-full flex items-center justify-between bg-background border border-border/60 rounded-md px-2.5 py-1.5 text-xs">
+      <div className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase">{label}</div>
+      <div className="mt-1 flex h-9 w-full items-center justify-between rounded-lg border border-input bg-surface px-2.5 text-xs text-foreground">
         <span className="flex items-center gap-1.5">
           {value} {icon}
         </span>

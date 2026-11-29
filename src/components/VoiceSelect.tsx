@@ -65,7 +65,7 @@ export function VoiceSelect({
     <div>
       <label
         htmlFor={fieldId}
-        className="text-[10px] tracking-[0.2em] text-muted-foreground uppercase"
+        className="text-[10px] tracking-[0.15em] text-muted-foreground uppercase"
       >
         {label}
       </label>
@@ -74,7 +74,7 @@ export function VoiceSelect({
           <button
             id={fieldId}
             type="button"
-            className="mt-1 flex w-full items-center gap-2 rounded-lg border border-input bg-surface px-3 py-2 text-left text-sm text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring"
+            className="mt-1 flex h-9 w-full items-center gap-2 rounded-lg border border-input bg-surface px-2.5 text-left text-xs text-foreground focus:outline-none focus:border-ring focus:ring-2 focus:ring-ring"
           >
             <span className="min-w-0 flex-1 truncate">{voiceDisplayName(value)}</span>
             <ChevronDown className="h-4 w-4 shrink-0 text-muted-foreground" />
