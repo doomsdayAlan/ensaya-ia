@@ -53,8 +53,14 @@ export function isMobileSpeechBrowser() {
   if (typeof navigator === "undefined") return false;
   const ua = navigator.userAgent || "";
   if (/Android|iPhone|iPad|iPod|Mobile/i.test(ua)) return true;
-  // iPadOS 13+ se reporta como Mac con multi-touch.
-  return navigator.maxTouchPoints > 1 && /Macintosh/i.test(ua);
+  // iPadOS 13+ se reporta como Macintosh; el trackpad del Mac también tiene maxTouchPoints > 1.
+  // Exigir ontouchend para no tratar un MacBook de escritorio como móvil.
+  return (
+    /Macintosh/i.test(ua) &&
+    navigator.maxTouchPoints > 1 &&
+    typeof document !== "undefined" &&
+    "ontouchend" in document
+  );
 }
 
 /** El reconocimiento y la síntesis de voz piden Chrome/Edge en HTTPS. */

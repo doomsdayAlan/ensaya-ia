@@ -196,66 +196,12 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
         .join("\n")
     : "";
 
-  return `<!DOCTYPE html>
-<html lang="es">
-<head>
-  <meta charset="utf-8" />
-  <title>${escapeHtml(basename)}</title>
-  <style>
-    @page { margin: 20mm; }
-    * { box-sizing: border-box; }
-    body {
-      font-family: "Segoe UI", Tahoma, sans-serif;
-      color: #111;
-      background: #fff;
-      margin: 0;
-      padding: 0;
-      line-height: 1.45;
-      font-size: 12pt;
-    }
-    h1 { font-size: 18pt; margin: 0 0 8px; }
-    h2 { font-size: 13pt; margin: 24px 0 8px; page-break-after: avoid; }
-    h3 { font-size: 11pt; margin: 0 0 6px; page-break-after: avoid; }
-    p { margin: 4px 0; }
-    .meta { margin-bottom: 16px; }
-    .meta p { margin: 2px 0; }
-    table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; }
-    th, td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; vertical-align: top; }
-    th { background: #f3f3f3; }
-    .line {
-      border: 1px solid #ddd;
-      padding: 10px 12px;
-      margin: 0 0 10px;
-      page-break-inside: avoid;
-      break-inside: avoid;
-    }
-    .participant { page-break-inside: avoid; margin-bottom: 20px; }
-    .progress span { display: inline-block; margin-right: 16px; }
-    @media print {
-      body { padding: 0; margin: 0; background: #fff; color: #000; }
-      .line, tr, h2, h3 { page-break-inside: avoid; break-inside: avoid; }
-      a { color: inherit; text-decoration: none; }
-    }
-  </style>
-</head>
-<body>
-  <h1>ENSAYA IA – Reporte de ensayo</h1>
-  <div class="meta">
-    <p><strong>Obra:</strong> ${escapeHtml(report.scriptTitle)}</p>
-    <p><strong>Escena:</strong> ${escapeHtml(report.sceneTitle)}</p>
-    <p><strong>${isGroup ? "Elenco" : "Personaje"}:</strong> ${escapeHtml(castLine)}</p>
-    <p><strong>Fecha:</strong> ${escapeHtml(ctx.dateLabel)}</p>
-    <p><strong>Modo:</strong> ${escapeHtml(ctx.modeLabel)}</p>
-    <p><strong>Realismo:</strong> ${escapeHtml(ctx.difficultyLabel)}</p>
-  </div>
-
-  ${
-    isGroup
-      ? `<h2>Promedio del elenco</h2>
+  const bodyContent = isGroup
+    ? `<h2>Promedio del elenco</h2>
   <p><strong>Puntaje general:</strong> ${report.score}%</p>
   <p>La proyección no se evalúa en ensayo en grupo.</p>
   ${participantSections}`
-      : `<h2>Métricas</h2>
+    : `<h2>Métricas</h2>
   <table>
     <thead><tr><th>Métrica</th><th>Valor</th><th>Estado / nota</th></tr></thead>
     <tbody>${metricsRows}</tbody>
@@ -280,8 +226,93 @@ function buildReportHtml(ctx: ExportReportContext, basename: string) {
   ${
     adviceBlocks ||
     `<p>${escapeHtml(report.interpretation?.notice || "Sin consejos de interpretación.")}</p>`
-  }`
-  }
+  }`;
+
+  return `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtml(basename)}</title>
+  <style>
+    /* Márgenes vía tabla (thead/tfoot + padding lateral): @page a menudo no aplica en iframe/Chrome. */
+    @page { margin: 0; }
+    * { box-sizing: border-box; }
+    html, body {
+      font-family: "Segoe UI", Tahoma, sans-serif;
+      color: #111;
+      background: #fff;
+      margin: 0;
+      padding: 0;
+      line-height: 1.45;
+      font-size: 12pt;
+    }
+    table.page-frame {
+      width: 100%;
+      border-collapse: collapse;
+      border: none;
+      margin: 0;
+    }
+    table.page-frame > thead { display: table-header-group; }
+    table.page-frame > tfoot { display: table-footer-group; }
+    table.page-frame > thead > tr > td,
+    table.page-frame > tfoot > tr > td {
+      height: 30mm;
+      border: none;
+      padding: 0;
+      background: transparent;
+    }
+    table.page-frame > tbody > tr > td.content {
+      border: none;
+      padding: 0 30mm;
+      vertical-align: top;
+    }
+    h1 { font-size: 18pt; margin: 0 0 8px; }
+    h2 { font-size: 13pt; margin: 24px 0 8px; page-break-after: avoid; }
+    h3 { font-size: 11pt; margin: 0 0 6px; page-break-after: avoid; }
+    p { margin: 4px 0; }
+    .meta { margin-bottom: 16px; }
+    .meta p { margin: 2px 0; }
+    .content table { width: 100%; border-collapse: collapse; margin: 8px 0 16px; }
+    .content th, .content td { border: 1px solid #ccc; padding: 6px 8px; text-align: left; vertical-align: top; }
+    .content th { background: #f3f3f3; }
+    .line {
+      border: 1px solid #ddd;
+      padding: 10px 12px;
+      margin: 0 0 10px;
+      page-break-inside: avoid;
+      break-inside: avoid;
+    }
+    .participant { page-break-inside: avoid; margin-bottom: 20px; }
+    .progress span { display: inline-block; margin-right: 16px; }
+    @media print {
+      html, body { padding: 0; margin: 0; background: #fff; color: #000; }
+      .line, .content table tr, h2, h3 { page-break-inside: avoid; break-inside: avoid; }
+      a { color: inherit; text-decoration: none; }
+    }
+  </style>
+</head>
+<body>
+  <table class="page-frame">
+    <thead><tr><td aria-hidden="true"></td></tr></thead>
+    <tfoot><tr><td aria-hidden="true"></td></tr></tfoot>
+    <tbody>
+      <tr>
+        <td class="content">
+  <h1>ENSAYA IA – Reporte de ensayo</h1>
+  <div class="meta">
+    <p><strong>Obra:</strong> ${escapeHtml(report.scriptTitle)}</p>
+    <p><strong>Escena:</strong> ${escapeHtml(report.sceneTitle)}</p>
+    <p><strong>${isGroup ? "Elenco" : "Personaje"}:</strong> ${escapeHtml(castLine)}</p>
+    <p><strong>Fecha:</strong> ${escapeHtml(ctx.dateLabel)}</p>
+    <p><strong>Modo:</strong> ${escapeHtml(ctx.modeLabel)}</p>
+    <p><strong>Realismo:</strong> ${escapeHtml(ctx.difficultyLabel)}</p>
+  </div>
+
+  ${bodyContent}
+        </td>
+      </tr>
+    </tbody>
+  </table>
 </body>
 </html>`;
 }
