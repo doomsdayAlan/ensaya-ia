@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import type { RawPdfLine } from "../ai/script-parser";
-import { bloquesDesdePdf, separarObras } from "./bloques";
+import { bloquesDesdePdf, bloquesDesdeTexto, separarObras } from "./bloques";
 import { buildScriptSetupFromImportador } from "./proyectar";
 import { consolidateScriptLines } from "../consolidate-script-lines";
 import { asignarParlamentosCompartidos, nombreDeHablantes } from "../script-line-speakers";
@@ -359,5 +359,84 @@ test("Un compendio con repartos en viñetas distingue un rótulo en mayúsculas 
       ["Gato mayor", "Ya sé adónde iré."],
     ],
     [["Perro", "Voy a buscar mi pelota."]],
+  ]);
+});
+
+test("Un libreto con índice no abre el selector de varias obras", () => {
+  const rawText = [
+    "Contenido",
+    "Prólogo 5",
+    "Consideraciones para montar esta obra de teatro 6",
+    "Personajes (por orden de aparición) 10",
+    "Primer acto 11",
+    "Segundo acto 31",
+    "Tercer acto 45",
+    "Anexo 69",
+    "5 6 10 11 31 45 69",
+    "",
+    "Prólogo",
+    "Esta obra se escribió para un taller escolar.",
+    "",
+    "Consideraciones para montar esta obra de teatro",
+    "Conviene ensayar los cambios de luz con calma.",
+    "Buena suerte.",
+    "",
+    "Personajes (por orden de aparición)",
+    "• Sol",
+    "• Don Pedro",
+    "• Raúl",
+    "• Stefi",
+    "• Lupercio",
+    "• María",
+    "• Genaro",
+    "• Rafaela",
+    "• Doctora Alejandra",
+    "• Roberto",
+    "• Joven 1",
+    "• Joven 2",
+    "• Casandra",
+    "",
+    "Primer acto",
+    "SOL: Ya llegué a la plaza.",
+    "DON PEDRO: Te esperaba bajo el farol.",
+    "JOVEN 1 Y JOVEN 2: ¡Pos cuenta!",
+    "GENARO Y LUPERCIO: Salucita...",
+  ].join("\n");
+  const bloques = bloquesDesdeTexto(rawText);
+  assert.deepEqual(separarObras(bloques), []);
+  const setup = buildScriptSetupFromImportador({ title: "Tu mentira", rawText }, "usuario");
+  assert.deepEqual(
+    setup.characters.map(({ name }) => name),
+    [
+      "Sol",
+      "Don Pedro",
+      "Raúl",
+      "Stefi",
+      "Lupercio",
+      "María",
+      "Genaro",
+      "Rafaela",
+      "Doctora Alejandra",
+      "Roberto",
+      "Joven 1",
+      "Joven 2",
+      "Casandra",
+    ],
+  );
+  assert.equal(
+    setup.characters.some((c) => /consideraciones|buena suerte/iu.test(c.name)),
+    false,
+  );
+  const posCuenta = setup.lines.filter((line) => line.text === "¡Pos cuenta!");
+  assert.equal(posCuenta.length, 1);
+  assert.deepEqual(posCuenta[0].speaker_ids, [
+    setup.characters.find((c) => c.name === "Joven 1")?.id,
+    setup.characters.find((c) => c.name === "Joven 2")?.id,
+  ]);
+  const salucita = setup.lines.filter((line) => line.text === "Salucita...");
+  assert.equal(salucita.length, 1);
+  assert.deepEqual(salucita[0].speaker_ids, [
+    setup.characters.find((c) => c.name === "Genaro")?.id,
+    setup.characters.find((c) => c.name === "Lupercio")?.id,
   ]);
 });

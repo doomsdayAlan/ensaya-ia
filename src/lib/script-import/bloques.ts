@@ -1,11 +1,21 @@
 import type { RawPdfLine } from "../ai/script-parser";
-import { detectarDivision, encabezadoDeReparto, normalizar, transicionDeEscena } from "./formatos";
+import {
+  detectarDivision,
+  encabezadoDeReparto,
+  encabezadoEditorial,
+  normalizar,
+  transicionDeEscena,
+} from "./formatos";
 
 export type TextoBloque = { id: string; texto: string; inicioParrafo?: boolean; pagina?: number };
 
 const etiquetaPagina = /^(?:p[aá]g(?:ina)?\.?\s+)\d{1,4}(?:\s*(?:de|\/)\s*\d{1,4})?\s*$/iu;
 const contadorPagina =
   /^(?:[-–—]\s*)?(?:\d{1,4}|[IVXLCDM]{1,8})(?:\s*\/\s*\d{1,4})?(?:\s*[-–—])?$/iu;
+/** Viñeta de elenco: «• Sol», «● Narrador», «- Mateo». */
+const vinetaDeElenco = /^\s*(?:[-–—•●*]\s+|\d+[.)]\s+)\S/u;
+/** Fila tipica de numeros de pagina del indice (5 6 10 11 …). */
+const filaNumerosDeIndice = /^(?:\d{1,4}(?:\s+\d{1,4}){1,})$/u;
 
 export function bloquesDesdeTexto(rawText: string): TextoBloque[] {
   const bloques: TextoBloque[] = [];
@@ -105,6 +115,53 @@ type Obra = { titulo: string; bloques: TextoBloque[] };
 
 const rotulo = /^\p{Lu}[\p{L}\p{M} .'-]{0,50}:\s*\S/u;
 
+/** Quita el numero de pagina al final de una entrada de indice («Primer acto 11»). */
+function sinNumeroDePaginaFinal(texto: string) {
+  return texto.replace(/\s+\d{1,4}$/u, "").trim();
+}
+
+/** Entrada tipica del indice / apartados editoriales (no elenco). */
+function esBloqueDeIndice(texto: string): boolean {
+  const crudo = texto.replace(/^#{1,6}\s+/u, "").trim();
+  if (filaNumerosDeIndice.test(crudo) || contadorPagina.test(crudo)) return true;
+  const base = sinNumeroDePaginaFinal(crudo);
+  if (!base) return true;
+  if (detectarDivision(base)) return true;
+  if (encabezadoEditorial.test(base) || encabezadoEditorial.test(base.replace(/\.$/u, "")))
+    return true;
+  return /^(?:contenido|tabla de (?:contenido|contenidos)|[ií]ndice)$/iu.test(base);
+}
+
+/**
+ * True si el encabezado abre un elenco real (nombres en la misma linea o viñetas/nombres debajo).
+ * False si es solo una entrada del indice («Personajes … 10» seguida de actos/anexo).
+ */
+function encabezadoConElencoReal(bloques: TextoBloque[], indice: number): boolean {
+  const cabecera = encabezadoDeReparto.exec(bloques[indice]?.texto.trim() ?? "");
+  if (!cabecera) return false;
+  if ((cabecera[1] ?? "").trim()) return true;
+
+  for (let i = indice + 1; i < Math.min(bloques.length, indice + 16); i++) {
+    const texto = bloques[i].texto.trim();
+    if (!texto) continue;
+    if (esBloqueDeIndice(texto)) return false;
+    if (encabezadoDeReparto.test(texto)) return false;
+    if (vinetaDeElenco.test(texto)) return true;
+    // Nombre desnudo de elenco («Sol», «Don Pedro», «Doctora Alejandra»).
+    if (
+      /^\p{Lu}[\p{L}\p{M}.'-]*(?:\s+\p{Lu}[\p{L}\p{M}.'-]*){0,3}$/u.test(texto) &&
+      texto.split(/\s+/u).length <= 4 &&
+      !detectarDivision(texto) &&
+      !encabezadoEditorial.test(texto)
+    ) {
+      return true;
+    }
+    // Prosa u otro contenido sin lista: no es elenco bajo este encabezado.
+    return false;
+  }
+  return false;
+}
+
 function tituloDeObra(bloque: TextoBloque, juntoAlReparto: boolean) {
   const marcado = /^#{1,6}\s+/u.test(bloque.texto);
   const texto = bloque.texto
@@ -115,7 +172,7 @@ function tituloDeObra(bloque: TextoBloque, juntoAlReparto: boolean) {
   if (
     detectarDivision(texto) ||
     transicionDeEscena.test(normalizar(texto)) ||
-    /^(?:fin|gui[oó]n|introducci[oó]n)$/iu.test(texto)
+    /^(?:fin|gui[oó]n|introducci[oó]n|buena\s+suerte)$/iu.test(texto)
   )
     return "";
   const palabras = texto.split(/\s+/u).length;
@@ -142,6 +199,8 @@ export function separarObras(bloques: TextoBloque[]): Obra[] {
         ultimoParlamento = indice;
       continue;
     }
+    // «Personajes» del indice (sin elenco debajo) no abre una obra.
+    if (!encabezadoConElencoReal(bloques, indice)) continue;
     const anterior = bloques[indice - 1];
     const tituloContiguo = anterior && tituloDeObra(anterior, true);
     if (tituloContiguo && indice - 1 > ultimoReparto) {
