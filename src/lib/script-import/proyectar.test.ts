@@ -102,6 +102,54 @@ test("Dos obras pueden elegirse por separado y un salto de página conserva el h
   );
 });
 
+test("Una acotación solo de Mateo no se pega al turno hablado de Mamá", () => {
+  const rawText = [
+    "Personajes: Mateo, Mamá y Papá.",
+    "Lugar en el que transcurre la acción: una casa.",
+    "Mateo: ¡Qué pereza! No tengo ganas de ponerme los calcetines, ni los",
+    "zapatos... ¡Ya sé lo que puedo hacer! Les haré a creer a mamá y papá que no sé ponerme solo los calcetines ni los zapatos.",
+    "Papá: Hola, hijo, ¿aún no te has vestido?",
+    "Mateo: Es que me cuesta mucho ponerme los calcetines.",
+    "Mamá: ¿Lo has intentado? Si antes sí sabías hacerlo.",
+    "Mateo: (Pone cara triste) Es que me cuesta mucho.",
+    "Papá: No pasa nada yo lo haré por ti.",
+    "Mateo: (Pone cara feliz pues ha logrado su objetivo).",
+    "",
+    "En la siguiente escena, Mateo está en casa de un amigo.",
+    "Mateo: ¡Ya estoy listo! Vamos a jugar.",
+    "Mamá: Mateo, ponte los calcetines.",
+  ].join("\n");
+  const setup = buildScriptSetupFromImportador(
+    { title: "Mateo no quiere ponerse los calcetines", rawText },
+    "usuario",
+  );
+  const escena1 = setup.scenes[0];
+  const lineasEscena1 = setup.lines.filter((line) => line.scene_id === escena1?.id);
+  const primerMateo = lineasEscena1.find((line) => line.character?.name === "Mateo");
+  assert.equal(
+    primerMateo?.text,
+    "¡Qué pereza! No tengo ganas de ponerme los calcetines, ni los zapatos... ¡Ya sé lo que puedo hacer! Les haré a creer a mamá y papá que no sé ponerme solo los calcetines ni los zapatos.",
+  );
+  const cuesMateo = lineasEscena1
+    .filter((line) => line.character?.name === "Mateo")
+    .map((line) => line.cue ?? "")
+    .join(" · ");
+  const felizEnCueMateo = /Pone cara feliz pues ha logrado su objetivo/u.test(cuesMateo);
+  const felizEnEscena = /Pone cara feliz pues ha logrado su objetivo/u.test(
+    escena1?.description ?? "",
+  );
+  assert.ok(felizEnCueMateo || felizEnEscena);
+  for (const line of setup.lines.filter((l) => l.character?.name === "Mamá")) {
+    assert.doesNotMatch(line.cue ?? "", /cara feliz|ha logrado su objetivo/iu);
+  }
+  assert.equal(
+    setup.lines.find(
+      (line) => line.character?.name === "Mamá" && /ponte los calcetines/u.test(line.text),
+    )?.cue,
+    null,
+  );
+});
+
 test("Un compendio con repartos en viñetas distingue un rótulo en mayúsculas de un título", () => {
   const filas: RawPdfLine[] = [
     { page: 1, y: 700, x: 85, text: "El gato curioso" },

@@ -141,15 +141,42 @@ export function buildScriptSetupFromImportador(
   const scenes: SceneRecord[] = [];
   const lines: ScriptLineWithCharacter[] = [];
   const fragmentosPorRevisar: string[] = [];
-  let pendingCues: string[] = [];
+  /** Acotaciones aplazadas: characterId null = escénica/técnica sin hablante. */
+  let pendingCues: Array<{ characterId: string | null; texto: string }> = [];
   let pendingLocation: string | null = null;
   const actKeys = new Set<string>();
 
   function guardarAcotacionesFinales() {
     const scene = scenes.at(-1);
     if (!scene || !pendingCues.length) return;
-    scene.description = [scene.description, ...pendingCues].filter(Boolean).join(" · ");
+    scene.description = [scene.description, ...pendingCues.map((p) => p.texto)]
+      .filter(Boolean)
+      .join(" · ");
     pendingCues = [];
+  }
+
+  function ultimaLineaHabladaDelPersonaje(sceneId: string, characterId: string) {
+    for (let i = lines.length - 1; i >= 0; i--) {
+      const line = lines[i];
+      if (line.scene_id === sceneId && line.character_id === characterId && line.text.trim()) {
+        return line;
+      }
+    }
+    return null;
+  }
+
+  function tomarPendientesPara(characterId: string) {
+    const aplicables: string[] = [];
+    const restantes: typeof pendingCues = [];
+    for (const pendiente of pendingCues) {
+      if (!pendiente.characterId || pendiente.characterId === characterId) {
+        aplicables.push(pendiente.texto);
+      } else {
+        restantes.push(pendiente);
+      }
+    }
+    pendingCues = restantes;
+    return aplicables;
   }
 
   function nuevaEscena(titulo = "Escena " + (scenes.length + 1)) {
@@ -207,7 +234,7 @@ export function buildScriptSetupFromImportador(
       case "tecnica":
       case "acotacion": {
         const cue = unirAcotaciones(analizado, []);
-        if (cue) pendingCues.push(cue);
+        if (cue) pendingCues.push({ characterId: null, texto: cue });
         break;
       }
       case "turno": {
@@ -218,12 +245,19 @@ export function buildScriptSetupFromImportador(
           fragmentosPorRevisar.push(analizado.original);
           break;
         }
-        const cue = unirAcotaciones(analizado, pendingCues);
-        pendingCues = [];
         if (!preparado.textoHablado) {
-          if (cue) pendingCues.push(cue);
+          const cueSolo = unirAcotaciones(analizado, []);
+          if (cueSolo) {
+            const previa = ultimaLineaHabladaDelPersonaje(scene.id, character.id);
+            if (previa) {
+              previa.cue = [previa.cue, cueSolo].filter(Boolean).join(" · ");
+            } else {
+              pendingCues.push({ characterId: character.id, texto: cueSolo });
+            }
+          }
           break;
         }
+        const cue = unirAcotaciones(analizado, tomarPendientesPara(character.id));
         lines.push({
           id: `local-line-${crypto.randomUUID()}`,
           scene_id: scene.id,
