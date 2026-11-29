@@ -8,7 +8,18 @@
 
 import { extractGeometricLines } from "@/lib/ai/script-parser";
 
+export type ScriptFileContents = {
+  rawText: string;
+  /** Renglones ya ordenados (PDF geométrico o líneas de texto). Sin sanitizeRawText. */
+  blocks: string[];
+};
+
 export async function extractPdfText(file: File): Promise<string> {
+  const { rawText } = await extractPdfContents(file);
+  return rawText;
+}
+
+export async function extractPdfContents(file: File): Promise<ScriptFileContents> {
   const data = new Uint8Array(await file.arrayBuffer());
   const lines = await extractGeometricLines(data);
 
@@ -18,12 +29,24 @@ export async function extractPdfText(file: File): Promise<string> {
     );
   }
 
-  return lines.map((l) => l.text).join("\n");
+  const blocks = lines.map((l) => l.text).filter((text) => text.trim());
+  return { rawText: blocks.join("\n"), blocks };
 }
 
 export async function readScriptFile(file: File): Promise<string> {
+  const { rawText } = await readScriptContents(file);
+  return rawText;
+}
+
+export async function readScriptContents(file: File): Promise<ScriptFileContents> {
   if (file.name.toLowerCase().endsWith(".pdf") || file.type === "application/pdf") {
-    return extractPdfText(file);
+    return extractPdfContents(file);
   }
-  return file.text();
+  const rawText = await file.text();
+  const blocks = rawText
+    .replace(/\r\n/g, "\n")
+    .replace(/\r/g, "\n")
+    .split("\n")
+    .filter((line) => line.trim());
+  return { rawText, blocks };
 }

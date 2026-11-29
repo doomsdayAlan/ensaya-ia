@@ -1,0 +1,841 @@
+{
+  "descripcion": "Casos originales por bloque. Los identificadores de reparto simulan un reparto confirmado. La referencia de diálogo se compara de forma literal tras normalizar solo el espaciado.",
+  "reparto": [
+    {
+      "id": "lia",
+      "nombre": "Lía",
+      "alias": [
+        "L."
+      ]
+    },
+    {
+      "id": "omar",
+      "nombre": "Omar"
+    },
+    {
+      "id": "narradora",
+      "nombre": "Narradora"
+    },
+    {
+      "id": "coro",
+      "nombre": "Coro"
+    },
+    {
+      "id": "voz",
+      "nombre": "Voz en off"
+    },
+    {
+      "id": "don_omar",
+      "nombre": "Don Omar"
+    },
+    {
+      "id": "raul",
+      "nombre": "Raúl"
+    },
+    {
+      "id": "sol",
+      "nombre": "Sol"
+    },
+    {
+      "id": "lola",
+      "nombre": "Lola",
+      "alias": [
+        "Ló."
+      ]
+    },
+    {
+      "id": "lorena",
+      "nombre": "Lorena",
+      "alias": [
+        "Ló."
+      ]
+    }
+  ],
+  "casos": [
+    {
+      "id": "intercalada",
+      "entrada": "LÍA: Espera. (Cierra la puerta.) Todavía falta una carta.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Espera. Todavía falta una carta.",
+        "anotaciones": [
+          {
+            "texto": "(Cierra la puerta.)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "accion"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "solo-accion",
+      "entrada": "Lía: (Pone cara feliz).",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "",
+        "anotaciones": [
+          {
+            "texto": "(Pone cara feliz)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "accion"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "prefijo-y-final",
+      "entrada": "LÍA (en voz baja): Vuelve. [Se levanta.]",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Vuelve.",
+        "anotaciones": [
+          {
+            "texto": "(en voz baja)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "modo_de_decir"
+            ]
+          },
+          {
+            "texto": "[Se levanta.]",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "accion"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "acotacion-objetivo",
+      "entrada": "Lía: (Para convencerlo) Déjame diez minutos.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Déjame diez minutos.",
+        "anotaciones": [
+          {
+            "texto": "(Para convencerlo)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "objetivo"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "emocion-explicita",
+      "entrada": "LÍA: (Con miedo) ¿Hay alguien?",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "¿Hay alguien?",
+        "anotaciones": [
+          {
+            "texto": "(Con miedo)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "emocion"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "gesto-sin-emocion",
+      "entrada": "OMAR: (Sonríe) Aquí está.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "omar"
+        ],
+        "textoHablado": "Aquí está.",
+        "anotaciones": [
+          {
+            "texto": "(Sonríe)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "accion"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "inciso-pronunciado",
+      "entrada": "LÍA: Te vi (mejor dicho, te oí) desde el patio.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Te vi (mejor dicho, te oí) desde el patio.",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "literal-entre-comillas",
+      "entrada": "OMAR: En mi hoja dice «(pausa)».",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "omar"
+        ],
+        "textoHablado": "En mi hoja dice «(pausa)».",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "misma-accion-como-dialogo",
+      "entrada": "LÍA: Cierra la puerta.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Cierra la puerta.",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "aparte",
+      "entrada": "Lía (aparte): Ya lo sabe.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Ya lo sabe.",
+        "anotaciones": [
+          {
+            "texto": "(aparte)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "aparte"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "voz-en-off",
+      "entrada": "VOZ EN OFF: Próxima parada, el puerto.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "voz"
+        ],
+        "textoHablado": "Próxima parada, el puerto.",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "narradora",
+      "entrada": "NARRADORA\nNadie había vuelto al andén.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "narradora"
+        ],
+        "textoHablado": "Nadie había vuelto al andén.",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "coro-cantado",
+      "entrada": "CORO: Volverá, volverá.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "coro"
+        ],
+        "textoHablado": "Volverá, volverá.",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "dos-hablantes",
+      "entrada": "LÍA Y OMAR: ¡Ahora!",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia",
+          "omar"
+        ],
+        "textoHablado": "¡Ahora!",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "alias-confirmado",
+      "entrada": "L.: Sí.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Sí.",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "alias-ambiguo",
+      "entrada": "Ló.: Regreso mañana.",
+      "esperado": {
+        "clase": "revision",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [],
+        "pendiente": true
+      }
+    },
+    {
+      "id": "dos-personajes-parecidos",
+      "entrada": "Don Omar: Me llamaban desde el patio.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "don_omar"
+        ],
+        "textoHablado": "Me llamaban desde el patio.",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "personaje-ficticio-de-otra-obra",
+      "entrada": "RAÚL (PERSONAJE DE TELENOVELA): La señal ha vuelto.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "raul"
+        ],
+        "textoHablado": "La señal ha vuelto.",
+        "anotaciones": [
+          {
+            "texto": "(PERSONAJE DE TELENOVELA)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "canal"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "verso-multilinea",
+      "entrada": "LÍA.—Vuelve la voz del mar,\ny vuelve al muelle el día.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Vuelve la voz del mar, y vuelve al muelle el día.",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "rotulo-en-negrita",
+      "entrada": "**OMAR:** Te digo: ya es tarde.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "omar"
+        ],
+        "textoHablado": "Te digo: ya es tarde.",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "rotulo-con-punto",
+      "entrada": "LÍA. Aquí me quedo.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Aquí me quedo.",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "dialogo-en-mayusculas",
+      "entrada": "SOL: ¡NO TE VAYAS!",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "sol"
+        ],
+        "textoHablado": "¡NO TE VAYAS!",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "sin-hablante",
+      "entrada": "—No he vuelto a verlo.",
+      "esperado": {
+        "clase": "revision",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [],
+        "pendiente": true
+      }
+    },
+    {
+      "id": "inciso-incierto",
+      "entrada": "LÍA: No sé (por entonces) si quería volver.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "",
+        "anotaciones": [],
+        "pendiente": true
+      }
+    },
+    {
+      "id": "acotacion-truncada",
+      "entrada": "OMAR: Espera (en voz baja",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "omar"
+        ],
+        "textoHablado": "",
+        "anotaciones": [],
+        "pendiente": true
+      }
+    },
+    {
+      "id": "cierre-suelto",
+      "entrada": "LÍA: Aquí) empieza todo.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "",
+        "anotaciones": [],
+        "pendiente": true
+      }
+    },
+    {
+      "id": "acotacion-anidada",
+      "entrada": "OMAR: Vete. (Se acerca al banco [el del fondo].) Después hablamos.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "omar"
+        ],
+        "textoHablado": "Vete. Después hablamos.",
+        "anotaciones": [
+          {
+            "texto": "(Se acerca al banco [el del fondo].)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "accion"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "intencion-de-escena",
+      "entrada": "Intención dramática: La espera enfrenta a los hermanos.\nEl reencuentro pone a prueba su acuerdo.",
+      "esperado": {
+        "clase": "intencion",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [],
+        "ambito": "escena",
+        "faceta": "funcion_dramatica"
+      }
+    },
+    {
+      "id": "objetivo-de-personaje",
+      "entrada": "Objetivo del personaje: impedir que parta el tren.",
+      "esperado": {
+        "clase": "intencion",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [],
+        "ambito": "personaje",
+        "faceta": "objetivo"
+      }
+    },
+    {
+      "id": "senal-separada",
+      "entrada": "AUDIO: Arranca el tren.",
+      "esperado": {
+        "clase": "tecnica",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [
+          {
+            "texto": "AUDIO: Arranca el tren.",
+            "tipo": "tecnica",
+            "etiquetas": [
+              "senal_tecnica"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "senal-intercalada",
+      "entrada": "LÍA: Ya viene. [SFX: silbato] No mires.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Ya viene. No mires.",
+        "anotaciones": [
+          {
+            "texto": "[SFX: silbato]",
+            "tipo": "tecnica",
+            "etiquetas": [
+              "senal_tecnica"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "acotacion-aislada",
+      "entrada": "[Entra Lía.]",
+      "esperado": {
+        "clase": "acotacion",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [
+          {
+            "texto": "[Entra Lía.]",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "movimiento"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "acotacion-sin-parentesis",
+      "entrada": "Se cierra el telón.",
+      "esperado": {
+        "clase": "acotacion",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [
+          {
+            "texto": "Se cierra el telón.",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "escena"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "listado-de-personajes",
+      "entrada": "Personajes: Lía, Omar y una narradora.",
+      "esperado": {
+        "clase": "metadato",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "jornada",
+      "entrada": "Jornada II",
+      "esperado": {
+        "clase": "estructura",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "escena-contexto",
+      "entrada": "## Escena 3 — El andén",
+      "esperado": {
+        "clase": "estructura",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "acto-invertido",
+      "entrada": "PRIMER ACTO",
+      "esperado": {
+        "clase": "estructura",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "desconocido-con-nombre-propio",
+      "entrada": "Brisa: Te esperé toda la noche.",
+      "esperado": {
+        "clase": "revision",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [],
+        "pendiente": true
+      }
+    },
+    {
+      "id": "dos-acotaciones-en-el-rotulo",
+      "entrada": "OMAR (aparte) (susurrando): Nadie vino.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "omar"
+        ],
+        "textoHablado": "Nadie vino.",
+        "anotaciones": [
+          {
+            "texto": "(aparte)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "aparte"
+            ]
+          },
+          {
+            "texto": "(susurrando)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "modo_de_decir"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "parlamento-continuado",
+      "entrada": "y vuelve a salir la luna.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "y vuelve a salir la luna.",
+        "anotaciones": []
+      },
+      "contexto": {
+        "continuacionDe": [
+          "lia"
+        ]
+      }
+    },
+    {
+      "id": "continuacion-sin-contexto",
+      "entrada": "y vuelve a salir la luna.",
+      "esperado": {
+        "clase": "revision",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [],
+        "pendiente": true
+      }
+    },
+    {
+      "id": "rotulo-independiente",
+      "entrada": "NARRADORA",
+      "esperado": {
+        "clase": "rotulo",
+        "hablantes": [
+          "narradora"
+        ],
+        "textoHablado": "",
+        "anotaciones": []
+      }
+    },
+    {
+      "id": "destinatario",
+      "entrada": "LÍA (a Omar): Escucha.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Escucha.",
+        "anotaciones": [
+          {
+            "texto": "(a Omar)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "destinatario"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "unicode-y-signos",
+      "entrada": "LÍA: «🎭». ¿(Pausa) Vienes?",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "«🎭». ¿Vienes?",
+        "anotaciones": [
+          {
+            "texto": "(Pausa)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "pausa"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "aparte-en-parentesis-con-dialogo",
+      "entrada": "LÍA: (Aparte: Nadie me ve.)",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Nadie me ve.",
+        "anotaciones": [
+          {
+            "texto": "Aparte",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "aparte"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "objetivo-y-modo-del-mismo-turno",
+      "entrada": "LÍA: (En voz baja, para convencerlo) Escúchame.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "Escúchame.",
+        "anotaciones": [
+          {
+            "texto": "(En voz baja, para convencerlo)",
+            "tipo": "acotacion",
+            "etiquetas": [
+              "modo_de_decir",
+              "objetivo"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "frase-incierta-con-preposicion",
+      "entrada": "LÍA: Sucede (a veces) al amanecer.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "",
+        "anotaciones": [],
+        "pendiente": true
+      }
+    },
+    {
+      "id": "accion-y-dialogo-sin-frontera-clara",
+      "entrada": "LÍA: (Sonríe. ¡Me voy!)",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "",
+        "anotaciones": [],
+        "pendiente": true
+      }
+    },
+    {
+      "id": "posible-imperativo-en-inciso",
+      "entrada": "LÍA: (Entra tú si quieres.)",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "lia"
+        ],
+        "textoHablado": "",
+        "anotaciones": [],
+        "pendiente": true
+      }
+    },
+    {
+      "id": "musical-con-letra",
+      "entrada": "CORO (cantando): Vuelve la luz.",
+      "esperado": {
+        "clase": "turno",
+        "hablantes": [
+          "coro"
+        ],
+        "textoHablado": "Vuelve la luz.",
+        "anotaciones": [
+          {
+            "tipo": "acotacion",
+            "texto": "(cantando)",
+            "etiquetas": [
+              "canto_o_coro"
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "id": "tactica-explicita",
+      "entrada": "Táctica del personaje: ofrecer una tregua.",
+      "esperado": {
+        "clase": "intencion",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [],
+        "ambito": "personaje",
+        "faceta": "tactica"
+      }
+    },
+    {
+      "id": "intencion-sin-alcance",
+      "entrada": "Intención: reconciliarse.",
+      "esperado": {
+        "clase": "intencion",
+        "hablantes": [],
+        "textoHablado": "",
+        "anotaciones": [],
+        "ambito": "sin_asignar",
+        "faceta": "intencion"
+      }
+    }
+  ]
+}

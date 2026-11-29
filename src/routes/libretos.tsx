@@ -38,10 +38,9 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { TopBar } from "@/components/TopBar";
 import { ScriptPipelineProgress } from "@/components/ScriptPipelineProgress";
-import { readScriptFile } from "@/lib/pdf-script";
+import { readScriptContents } from "@/lib/pdf-script";
 import { requestScriptSegment } from "@/lib/ai/request-script-segment";
 import {
-  executeScriptPipeline,
   pipelineResultFromSetup,
   type PipelineProgress,
   type PipelineResult,
@@ -55,7 +54,6 @@ import {
   getCurrentUserId,
   getScriptDetails,
   getScripts,
-  importScriptFromText,
   restoreScript,
   saveLocalScriptSetup,
   setActiveScript,
@@ -69,6 +67,11 @@ import {
 } from "@/lib/rehearsal-data";
 import { consolidateScriptLines } from "@/lib/consolidate-script-lines";
 import { dialogueFromSetup } from "@/lib/local-library";
+import {
+  bloquesDesdeTexto,
+  buildScriptSetupFromImportador,
+  type TextoBloque,
+} from "@/lib/script-import/proyectar";
 
 const IMPORT_TIMEOUT_MS = 8000;
 
@@ -261,22 +264,6 @@ function Libretos() {
     queryClient.invalidateQueries({ queryKey: ["script-setup-v2"] });
   };
 
-  const importMutation = useMutation({
-    mutationFn: importScriptFromText,
-    onSuccess: (script) => {
-      refreshScripts();
-      setSelectedId(script.id);
-      setActiveTab("Mis libretos");
-      toast.success(
-        script.description?.includes("detectados")
-          ? `Libreto importado. ${script.description}`
-          : "Libreto importado en este dispositivo",
-      );
-    },
-    onError: (error) =>
-      toast.error(error instanceof Error ? error.message : "No se pudo importar el libreto"),
-  });
-
   const updateMutation = useMutation({
     mutationFn: async () => {
       if (!selectedScript) throw new Error("Selecciona un libreto.");
@@ -384,61 +371,7 @@ function Libretos() {
     }, 400);
   }
 
-  function fallbackLocalImport(draft: ScriptImportDraft, reason: string) {
-    toast.message(reason);
-    // Sin Gemini: el diálogo ya se intentó segmentar arriba.
-    importMutation.mutate(draft);
-  }
-
-  async function runLocalPipelineFallback(draft: ScriptImportDraft) {
-    if (!currentUserId) return;
-
-    setPipelineBusy(true);
-    setPipelineProgress({
-      step: 1,
-      totalSteps: 5,
-      message: "Gemini no disponible; usando detección local...",
-      stage: "sanitize",
-    });
-
-    try {
-      const result = await withTimeout(
-        executeScriptPipeline(draft, currentUserId, setPipelineProgress),
-        IMPORT_TIMEOUT_MS,
-        "PIPELINE_TIMEOUT",
-      );
-
-      if (!result.setup.characters.length && !result.setup.lines.length) {
-        setPipelineBusy(false);
-        setPipelineProgress(null);
-        fallbackLocalImport(
-          draft,
-          "No se detectaron personajes con el pipeline; se usa el analizador local.",
-        );
-        return;
-      }
-
-      openReview({
-        ...result,
-        setup: {
-          ...result.setup,
-          lines: consolidateScriptLines(result.setup.lines),
-        },
-      });
-    } catch (error) {
-      setPipelineBusy(false);
-      setPipelineProgress(null);
-      const timedOut = error instanceof Error && error.message === "PIPELINE_TIMEOUT";
-      fallbackLocalImport(
-        draft,
-        timedOut
-          ? "La detección local tardó demasiado; se importó con el analizador habitual."
-          : "No se pudo completar la detección automática; se usa el analizador local.",
-      );
-    }
-  }
-
-  async function runImportPipeline(draft: ScriptImportDraft) {
+  async function runImportPipeline(draft: ScriptImportDraft, blocks?: TextoBloque[]) {
     if (!currentUserId) {
       toast.error("Inicia sesión para importar libretos.");
       return;
@@ -448,38 +381,54 @@ function Libretos() {
     setPipelineProgress({
       step: 1,
       totalSteps: 5,
-      message: "Segmentando con Gemini...",
+      message: "Analizando el libreto en este dispositivo...",
       stage: "sanitize",
     });
     setReviewOpen(false);
     setReviewResult(null);
 
     try {
-      const segmented = await withTimeout(
-        requestScriptSegment({
-          rawText: draft.rawText,
-          title: draft.title,
-        }),
-        IMPORT_TIMEOUT_MS,
-        "GEMINI_TIMEOUT",
-      );
+      const textoBloques = blocks?.length ? blocks : bloquesDesdeTexto(draft.rawText);
+      let setup = buildScriptSetupFromImportador(draft, currentUserId, textoBloques);
+      let source: PipelineResult["stats"]["source"] = "spatial_heuristic";
 
-      const hasLines = Boolean(segmented?.scenes?.some((scene) => scene.lines.length > 0));
-      if (segmented && hasLines) {
-        const setup = buildScriptSetupFromSegment(draft, currentUserId, segmented);
-        openReview(pipelineResultFromSetup(setup, "gemini"));
-        return;
+      const spokenLines = setup.lines.filter(
+        (line) => line.text.trim() && line.character_id,
+      ).length;
+      // Gemini opcional después del análisis local (mismo esquema; no por bloque).
+      if (draft.rawText.length <= 14_000 && spokenLines === 0) {
+        setPipelineProgress({
+          step: 2,
+          totalSteps: 5,
+          message: "Consultando Gemini para completar la segmentación...",
+          stage: "calibrate",
+        });
+        try {
+          const segmented = await withTimeout(
+            requestScriptSegment({
+              data: {
+                rawText: draft.rawText,
+                title: draft.title,
+              },
+            }),
+            IMPORT_TIMEOUT_MS,
+            "GEMINI_TIMEOUT",
+          );
+          const hasLines = Boolean(segmented?.scenes?.some((scene) => scene.lines.length > 0));
+          if (segmented && hasLines) {
+            setup = buildScriptSetupFromSegment(draft, currentUserId, segmented);
+            source = "gemini";
+          }
+        } catch {
+          // Se mantiene el análisis local.
+        }
       }
 
-      toast.message(
-        draft.rawText.length > 14_000
-          ? "Gemini no cubre todo el texto; se completa con la detección local."
-          : "Gemini no devolvió escenas; se usa la detección local.",
-      );
-      await runLocalPipelineFallback(draft);
-    } catch {
-      toast.message("Gemini no disponible o tardó demasiado; se usa la detección local.");
-      await runLocalPipelineFallback(draft);
+      openReview(pipelineResultFromSetup(setup, source));
+    } catch (error) {
+      setPipelineBusy(false);
+      setPipelineProgress(null);
+      toast.error(error instanceof Error ? error.message : "No se pudo analizar el libreto");
     }
   }
 
@@ -493,18 +442,25 @@ function Libretos() {
       return;
     }
 
-    const rawText = await readScriptFile(file);
+    const contents = await readScriptContents(file);
     const title = file.name
       .replace(/\.[^.]+$/, "")
       .replace(/[-_]+/g, " ")
       .trim();
+    const blocks = contents.blocks.map((texto, index) => ({
+      id: `b${index + 1}`,
+      texto,
+    }));
 
-    await runImportPipeline({
-      title: title || "Libreto importado",
-      rawText,
-      genre: "Importado",
-      description: `Importado desde ${file.name}`,
-    });
+    await runImportPipeline(
+      {
+        title: title || "Libreto importado",
+        rawText: contents.rawText,
+        genre: "Importado",
+        description: `Importado desde ${file.name}`,
+      },
+      blocks,
+    );
   }
 
   function openImporter() {
@@ -564,8 +520,8 @@ function Libretos() {
       const normalizeDialogue = (value: string) => value.replace(/\r\n/g, "\n").trim();
       const originalDialogue = formatDialogueFromSetup(renamedSetup);
       if (normalizeDialogue(reviewDialogue) !== normalizeDialogue(originalDialogue)) {
-        // Diálogo editado de verdad: el mismo parser espacial, sin Gemini.
-        const reparsed = await executeScriptPipeline(
+        // Diálogo editado: nuevo analizador local (no reanaliza si solo hubo renombres).
+        const reparsed = buildScriptSetupFromImportador(
           {
             title: reviewTitle.trim() || setup.script?.title || "Libreto importado",
             author: setup.script?.author,
@@ -576,8 +532,17 @@ function Libretos() {
           currentUserId,
         );
         const script = saveLocalScriptSetup({
-          ...reparsed.setup,
-          lines: consolidateScriptLines(reparsed.setup.lines),
+          ...reparsed,
+          script: reparsed.script
+            ? {
+                ...reparsed.script,
+                title: reviewTitle.trim() || reparsed.script.title,
+                description: [reparsed.script.description, `Detección: ${method}.`]
+                  .filter(Boolean)
+                  .join(" "),
+              }
+            : null,
+          lines: consolidateScriptLines(reparsed.lines),
         });
         refreshScripts();
         setSelectedId(script.id);
@@ -645,7 +610,7 @@ function Libretos() {
           <button
             type="button"
             onClick={openPasteImporter}
-            disabled={importMutation.isPending || pipelineBusy || confirmingImport}
+            disabled={pipelineBusy || confirmingImport}
             title="Pega el texto completo del libreto; la app detecta personajes y líneas"
             className="inline-flex items-center gap-2 border border-border/70 text-foreground bg-surface rounded-lg px-4 py-2 text-sm font-medium disabled:opacity-60"
           >
@@ -654,11 +619,11 @@ function Libretos() {
           <button
             type="button"
             onClick={openImporter}
-            disabled={importMutation.isPending || pipelineBusy || confirmingImport}
+            disabled={pipelineBusy || confirmingImport}
             className="inline-flex items-center gap-2 bg-primary-gradient text-primary-foreground rounded-lg px-4 py-2 text-sm font-medium shadow-glow disabled:opacity-60"
           >
             <Upload className="w-4 h-4" />
-            {importMutation.isPending || pipelineBusy ? "Importando..." : "Importar libreto"}
+            {pipelineBusy ? "Importando..." : "Importar libreto"}
           </button>
         </div>
       </div>
@@ -761,20 +726,11 @@ function Libretos() {
                 onClick={() => {
                   setReviewOpen(false);
                   setReviewResult(null);
-                  fallbackLocalImport(
-                    {
-                      title: reviewTitle || "Libreto importado",
-                      rawText: reviewDialogue || reviewResult.setup.script?.raw_text || "",
-                      genre: "Importado",
-                      description: "Importado sin revisión del pipeline",
-                    },
-                    "Se guardó con el importador habitual.",
-                  );
                 }}
                 className="px-3 py-2 text-sm border border-border rounded-lg"
                 disabled={confirmingImport}
               >
-                Usar importador habitual
+                Cancelar
               </button>
               <button
                 type="button"
