@@ -522,7 +522,6 @@ function ConfigEnsayo() {
     return selectedScriptId && canAddCharacter
       ? characterIdsWithLinesInScript(selectedScriptId)
       : new Set<string>();
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- setup.characters dispara el recálculo tras add/delete
   }, [selectedScriptId, canAddCharacter, setup?.characters]);
 
   const startRehearsal = useMutation({
