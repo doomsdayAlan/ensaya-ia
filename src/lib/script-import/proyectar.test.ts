@@ -362,6 +362,83 @@ test("Un compendio con repartos en viñetas distingue un rótulo en mayúsculas 
   ]);
 });
 
+test("«Esta casa no es una selva» atribuye Mamá y Papá con «sus papás»", () => {
+  const rawText = [
+    "Personajes: Marta y sus papás.",
+    "Érase una niña muy pero que muy desordenada a la que le encantaba bailar y escuchar música.",
+    "Marta: ¡Me encanta esta canción! (Sube el volumen de la radio) Me pasaría el día entero bailando y no haría nada más.",
+    "Mamá: ¡Qué bien bailas! ¿No crees que es hora de recoger los peluches? Te vas a tropezar...",
+    "Marta: ¡No!",
+    "Mamá: ¿Te has lavado las manos? Casi es la hora de cenar...",
+    "Marta: ¡No!",
+    "Mamá: ¿Y qué hacen todos esos cuentos ahí tirados? ¿No los guardas?",
+    "Marta: ¡No!",
+    "Papá: Es hora de ponerse el pijama.",
+    "Marta: ¡No!",
+    "Papá: ¿Te has cepillado el pelo?",
+    "Marta: ¡No!",
+    "Mamá: (Le da un beso a su hija) Un día esta casa va a parecer una selva.",
+    "Papá: Muy bien Marta, estoy orgulloso de ti.",
+  ].join("\n");
+  const setup = buildScriptSetupFromImportador(
+    { title: "Esta casa no es una selva", rawText },
+    "usuario",
+  );
+  assert.deepEqual(
+    setup.characters.map(({ name }) => name),
+    ["Marta", "Mamá", "Papá"],
+  );
+  const deMama = setup.lines.filter((line) => line.character?.name === "Mamá");
+  const dePapa = setup.lines.filter((line) => line.character?.name === "Papá");
+  assert.equal(deMama.length, 4);
+  assert.equal(dePapa.length, 3);
+  assert.match(deMama.map((l) => l.text).join(" "), /Qué bien bailas/u);
+  assert.match(dePapa.map((l) => l.text).join(" "), /Es hora de ponerse el pijama/u);
+  assert.ok((setup.revisionImportacion ?? []).some((f) => /Érase una niña/u.test(f.texto)));
+  assert.equal(
+    setup.lines.some((line) => /Érase una niña/u.test(line.text)),
+    false,
+  );
+});
+
+test("Caso mínimo: cabecera «sus papás», prosa y siete réplicas de Mamá/Papá", () => {
+  const rawText = [
+    "Personajes: Marta y sus papás.",
+    "Érase una niña muy pero que muy desordenada a la que le encantaba bailar.",
+    "Mamá: ¡Qué bien bailas! ¿No crees que es hora de recoger los peluches? Te vas a tropezar...",
+    "Mamá: ¿Te has lavado las manos? Casi es la hora de cenar...",
+    "Mamá: ¿Y qué hacen todos esos cuentos ahí tirados? ¿No los guardas?",
+    "Papá: Es hora de ponerse el pijama.",
+    "Papá: ¿Te has cepillado el pelo?",
+    "Mamá: (Le da un beso a su hija) Un día esta casa va a parecer una selva.",
+    "Papá: Muy bien Marta, estoy orgulloso de ti.",
+  ].join("\n");
+  const setup = buildScriptSetupFromImportador(
+    { title: "Esta casa no es una selva", rawText },
+    "usuario",
+  );
+  assert.deepEqual(
+    setup.characters.map(({ name }) => name),
+    ["Marta", "Mamá", "Papá"],
+  );
+  const hablado = setup.lines.map((line) => [line.character?.name, line.text]);
+  assert.deepEqual(hablado, [
+    [
+      "Mamá",
+      "¡Qué bien bailas! ¿No crees que es hora de recoger los peluches? Te vas a tropezar... ¿Te has lavado las manos? Casi es la hora de cenar... ¿Y qué hacen todos esos cuentos ahí tirados? ¿No los guardas?",
+    ],
+    ["Papá", "Es hora de ponerse el pijama. ¿Te has cepillado el pelo?"],
+    ["Mamá", "Un día esta casa va a parecer una selva."],
+    ["Papá", "Muy bien Marta, estoy orgulloso de ti."],
+  ]);
+  assert.equal(setup.lines.find((l) => l.character?.name === "Mamá")?.cue, null);
+  assert.match(
+    setup.lines.find((l) => /selva/u.test(l.text) && l.character?.name === "Mamá")?.cue ?? "",
+    /beso/u,
+  );
+  assert.ok((setup.revisionImportacion ?? []).some((f) => /Érase una niña/u.test(f.texto)));
+});
+
 test("Un libreto con índice no abre el selector de varias obras", () => {
   const rawText = [
     "Contenido",

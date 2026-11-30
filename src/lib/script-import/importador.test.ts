@@ -206,3 +206,36 @@ test("Un reparto de teatro escolar conserva los nombres de los papeles familiare
   );
   assert.equal(p[1].evidencias[0].cita, "su mamá");
 });
+test("«sus papás», «sus padres» y «los papás» declaran Mamá y Papá", () => {
+  for (const lista of [
+    "Personajes: Marta y sus papás.",
+    "Personajes: Marta y sus padres.",
+    "Personajes: Marta y los papás.",
+  ]) {
+    const p = proponerReparto([{ id: "a", texto: lista }]);
+    assert.deepEqual(
+      p.map((x) => x.nombre),
+      ["Marta", "Mamá", "Papá"],
+      lista,
+    );
+  }
+});
+test("Rótulos Mamá:/Papá: repetidos entran aunque el elenco declarado no los nombre", () => {
+  const p = proponerReparto([
+    { id: "0", texto: "Personajes: Marta." },
+    { id: "1", texto: "Mamá: Recoge los peluches." },
+    { id: "2", texto: "Marta: ¡No!" },
+    { id: "3", texto: "Mamá: Lávate las manos." },
+    { id: "4", texto: "Papá: Ponte el pijama." },
+    { id: "5", texto: "Marta: ¡No!" },
+    { id: "6", texto: "Papá: Cepíllate el pelo." },
+  ]);
+  assert.deepEqual(
+    p.map((x) => [x.nombre, x.apoyo]),
+    [
+      ["Marta", "declarado"],
+      ["Mamá", "rotulo_repetido"],
+      ["Papá", "rotulo_repetido"],
+    ],
+  );
+});

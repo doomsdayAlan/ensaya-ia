@@ -306,6 +306,9 @@ function posibleNombre(s, enLista = false) {
     );
 }
 
+const familiarSingular = /^su (mamá|papá|madre|padre)(?=$|\s)/iu;
+const familiarPlural = /^(?:sus|los) (?:papás|padres)$/iu;
+
 function nombresEnLista(texto, fichaIndividual = false) {
   const nombres = [];
   for (const ficha of texto.split(/[;\n]/u)) {
@@ -314,7 +317,8 @@ function nombresEnLista(texto, fichaIndividual = false) {
       if (
         indice &&
         /^\p{Ll}[\p{L}\p{M}-]*\s/u.test(contenido) &&
-        !/^su (?:mamá|papá|madre|padre)(?=$|\s)/iu.test(contenido)
+        !familiarSingular.test(contenido) &&
+        !/^(?:sus|los) (?:papás|padres)(?=$|\s)/iu.test(contenido)
       )
         break;
       const antesDeDescripcion = contenido.split(/\s+[—–-]\s+|\s+[[(]/u)[0];
@@ -324,6 +328,10 @@ function nombresEnLista(texto, fichaIndividual = false) {
       for (const entrada of renglones) {
         const cita = entrada.trim().replace(/[.;]$/u, "");
         const etiqueta = cita.replace(/^(?:[-–—•●*]\s+|\d+[.)]\s+)/u, "");
+        if (familiarPlural.test(etiqueta)) {
+          nombres.push({ nombre: "Mamá", cita }, { nombre: "Papá", cita });
+          continue;
+        }
         const familiar = /^su (mamá|papá|madre|padre)$/iu.exec(etiqueta);
         const nombre = familiar
           ? familiar[1][0].toLocaleUpperCase("es") + familiar[1].slice(1)
@@ -405,6 +413,16 @@ export function proponerReparto(bloques) {
   const porNombre = new Map();
   const declaradosSinAcentos = new Map<string, Set<string>>();
   const reparto = leerRepartoDeclarado(bloques);
+  // Rótulos Nombre:/Nombre — repetidos ≥2 veces se admiten aunque el elenco esté declarado.
+  const conteoRotuloEscrito = new Map();
+  for (const bloque of bloques) {
+    if (reparto.ids.has(bloque.id)) continue;
+    const rotulo = leerRotulo(bloque.texto);
+    if (!rotulo || (rotulo.separador !== "colon" && rotulo.separador !== "raya")) continue;
+    if (dividirRotuloCompartido(rotulo.nombre).length > 1) continue;
+    const k = clavePersonaje(expandirTratamiento(rotulo.nombre));
+    conteoRotuloEscrito.set(k, (conteoRotuloEscrito.get(k) ?? 0) + 1);
+  }
   function registrar(nombre, blockId, cita, clase, separador) {
     nombre = expandirTratamiento(nombre);
     let k = clavePersonaje(nombre);
@@ -417,8 +435,13 @@ export function proponerReparto(bloques) {
       if (declarados.size > 1) return;
       k = [...declarados][0];
     } else if (clase !== "reparto" && reparto.entradas.length && !porNombre.has(k)) {
-      // Con elenco declarado no se inventan fichas por rótulos editoriales o ajenos.
-      return;
+      // Con elenco declarado no se inventan fichas editoriales/ajenas; sí rótulos escritos repetidos.
+      if (
+        clase !== "rotulo" ||
+        (separador !== "colon" && separador !== "raya") ||
+        (conteoRotuloEscrito.get(k) ?? 0) < 2
+      )
+        return;
     }
     if (clase === "rotulo" && !porNombre.has(k) && dividirRotuloCompartido(nombre).length > 1)
       return;
